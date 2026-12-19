@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"geofencemonitor/backend/internal/hub"
@@ -16,6 +17,14 @@ const (
 	readLimit    = 4096 // bytes per client message; larger closes with 1009 (SPEC §6)
 	writeTimeout = 5 * time.Second
 
+	// A client has to answer a WebSocket ping now and then. Writes alone do not show
+	// that nobody is reading: they succeed until the network buffers are full, and
+	// with our few kilobytes per second that can take many minutes.
+	pingEvery   = 10 * time.Second
+	pongTimeout = 10 * time.Second
+
+	messagesPerSecond = 10 // from one client, WebSocket pings included (SPEC §8)
+
 	// resumeGrace is how long a new client has to send resume before it is taken
 	// for one that will not. Its alerts are held back until then (see hub.Resume).
 	resumeGrace = time.Second
@@ -23,8 +32,8 @@ const (
 	statusSlowConsumer websocket.StatusCode = 4001 // SPEC §6
 )
 
-// handleWS serves one client with two goroutines: this one does every write, and
-// a second one does every read.
+// handleWS serves one client with three goroutines: this one writes every message, a
+// second one does every read, and a third checks that the client still answers.
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.handlers.Add(1)
 	defer s.handlers.Done()
@@ -48,7 +57,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.cfg.Hub.Unregister(client)
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.cfg.OriginPatterns})
+	limit := &limiter{flooded: make(chan struct{})}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		OriginPatterns: s.cfg.OriginPatterns,
+		// The library answers pings by itself, so readLoop never sees them.
+		OnPingReceived: func(context.Context, []byte) bool { return limit.allow(time.Now()) },
+	})
 	if err != nil {
 		s.cfg.Log.Warn("websocket handshake failed", "remote", r.RemoteAddr, "err", err)
 		return // Accept has already written the error response
@@ -62,14 +76,18 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	replies := make(chan []byte)
 	readerDone := make(chan error, 1)
-	go func() { readerDone <- s.readLoop(ctx, conn, client, replies) }()
+	go func() { readerDone <- s.readLoop(ctx, conn, client, limit, replies) }()
+	silent := make(chan struct{})
+	var pinger sync.WaitGroup
+	pinger.Go(func() { checkAnswers(ctx, conn, silent) })
 
-	reason := s.writeLoop(conn, client, replies, readerDone)
+	reason := s.writeLoop(conn, client, replies, readerDone, limit.flooded, silent)
 
 	// Leave nothing behind: CloseNow frees the socket (a no-op if it is already
 	// closed) and cancel releases the reader if it is waiting to hand over a reply.
 	conn.CloseNow()
 	cancel()
+	pinger.Wait()
 	if reason == nil {
 		reason = <-readerDone
 	}
@@ -77,10 +95,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeLoop sends hello and then whatever is ready, alerts first, until the client
-// goes away, falls too far behind, or the server shuts down. It returns the
+// goes away, misbehaves, falls too far behind, or the server shuts down. It returns the
 // reader's error if that is why it stopped, and nil if the reader still has to be
 // waited for.
-func (s *Server) writeLoop(conn *websocket.Conn, client *hub.Client, replies <-chan []byte, readerDone <-chan error) error {
+func (s *Server) writeLoop(conn *websocket.Conn, client *hub.Client, replies <-chan []byte, readerDone <-chan error, flooded, silent <-chan struct{}) error {
 	hello, ok := s.encode(newHello(s.cfg.InstanceID, time.Now(), s.cfg.TickHz, s.cfg.Fence, client.JoinedAt(), s.latest.Load().state))
 	if !ok {
 		return nil
@@ -119,6 +137,14 @@ func (s *Server) writeLoop(conn *websocket.Conn, client *hub.Client, replies <-c
 			s.cfg.Log.Info("client too slow for alerts, closing it")
 			conn.Close(statusSlowConsumer, "slow consumer")
 			return nil
+		case <-silent:
+			s.cfg.Log.Info("client does not answer pings, closing it")
+			conn.Close(statusSlowConsumer, "no answer to ping")
+			return nil
+		case <-flooded:
+			s.cfg.Log.Warn("client sends too many messages, closing it")
+			conn.Close(websocket.StatusPolicyViolation, "too many messages")
+			return nil
 		case <-grace.C:
 			s.cfg.Hub.GoLive(client)
 		case batch = <-client.Alerts():
@@ -130,6 +156,56 @@ func (s *Server) writeLoop(conn *websocket.Conn, client *hub.Client, replies <-c
 			batch = [][]byte{msg}
 		}
 	}
+}
+
+// checkAnswers pings the client until ctx ends, and closes silent if it does not
+// answer in time.
+func checkAnswers(ctx context.Context, conn *websocket.Conn, silent chan<- struct{}) {
+	ticker := time.NewTicker(pingEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, pongTimeout)
+		err := conn.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			close(silent)
+			return
+		}
+	}
+}
+
+var errFlood = errors.New("too many messages")
+
+// limiter allows messagesPerSecond messages a second on average, and as many at once.
+// It is used by the goroutine that reads, and by no other.
+type limiter struct {
+	tokens  float64
+	last    time.Time     // zero before the first message
+	flooded chan struct{} // closed at the first message over the limit
+	over    bool
+}
+
+func (l *limiter) allow(now time.Time) bool {
+	if l.last.IsZero() {
+		l.tokens = messagesPerSecond
+	} else {
+		l.tokens = min(messagesPerSecond, l.tokens+now.Sub(l.last).Seconds()*messagesPerSecond)
+	}
+	l.last = now
+	if !l.over && l.tokens >= 1 {
+		l.tokens--
+		return true
+	}
+	if !l.over {
+		l.over = true
+		close(l.flooded)
+	}
+	return false
 }
 
 // write sends one message, giving the client writeTimeout to take it.
@@ -146,11 +222,15 @@ func write(conn *websocket.Conn, msg []byte) error {
 // Replies go through a channel to the writer, so that all writes are in one
 // goroutine. The channel has no buffer, so a client that floods the server without
 // reading the answers stops being read.
-func (s *Server) readLoop(ctx context.Context, conn *websocket.Conn, client *hub.Client, replies chan<- []byte) error {
+func (s *Server) readLoop(ctx context.Context, conn *websocket.Conn, client *hub.Client, limit *limiter, replies chan<- []byte) error {
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
 			return err
+		}
+		if !limit.allow(time.Now()) {
+			<-ctx.Done() // the writer closes the connection; read nothing more until then
+			return errFlood
 		}
 		answer := s.handleMessage(client, typ, data)
 		if answer == nil {

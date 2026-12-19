@@ -81,6 +81,7 @@ type Hub struct {
 	history    chan historyRequest
 	stopped    chan struct{} // closed when Run returns
 	count      atomic.Int64  // written by Run only; read by Count
+	dropped    atomic.Uint64 // written by Run only; read by DroppedTelemetry
 }
 
 type registration struct {
@@ -160,7 +161,9 @@ func (h *Hub) Run(ctx context.Context) {
 			r.result <- history{ring.between(r.after, ring.latest()), ring.latest()}
 		case msg := <-h.telemetry:
 			for c := range clients {
-				replace(c.telemetry, msg)
+				if replace(c.telemetry, msg) {
+					h.dropped.Add(1)
+				}
 			}
 		case msg := <-h.heartbeat:
 			for c := range clients {
@@ -170,16 +173,19 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 
-// replace puts msg in the slot, throwing away an unread older message.
+// replace puts msg in the slot, throwing away an unread older message. It reports
+// whether there was one.
 //
 // It cannot block: the first select empties the slot if it was full, and this
 // goroutine is the only sender, so nobody can refill it before the send.
-func replace(slot chan []byte, msg []byte) {
+func replace(slot chan []byte, msg []byte) (dropped bool) {
 	select {
 	case <-slot:
+		dropped = true
 	default:
 	}
 	slot <- msg
+	return dropped
 }
 
 // start begins alert delivery, replaying what the client is missing. It reports
@@ -192,7 +198,8 @@ func (c *Client) start(r resumption, ring ring) bool {
 		}
 		upTo = c.from // it already has everything after this
 	}
-	after := r.after
+	// Nobody can have alerts that do not exist yet.
+	after := min(r.after, ring.latest())
 	if r.grace {
 		after = c.joinedAt
 	}
@@ -343,3 +350,7 @@ func (h *Hub) AlertsAfter(after uint64) (msgs [][]byte, latest uint64) {
 
 // Count returns the number of connected clients.
 func (h *Hub) Count() int { return int(h.count.Load()) }
+
+// DroppedTelemetry returns how many telemetry messages were replaced by a newer one
+// before their client took them, over all clients so far.
+func (h *Hub) DroppedTelemetry() uint64 { return h.dropped.Load() }
