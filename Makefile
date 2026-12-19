@@ -1,4 +1,4 @@
-.PHONY: run serve test race vet fmt check check-app
+.PHONY: run serve test race vet fmt check check-app fuzz loadtest chaos
 
 run:
 	cd backend && go run ./cmd/server
@@ -25,3 +25,20 @@ check: fmt vet race
 
 check-app:
 	cd mobile && npx tsc --noEmit && npx expo lint && npx jest
+
+# About five minutes: one minute for each target.
+fuzz:
+	cd backend && \
+	go test -run '^$$' -fuzz '^FuzzValidate$$' -fuzztime 60s ./internal/telemetry && \
+	go test -run '^$$' -fuzz '^FuzzFromWire$$' -fuzztime 60s ./internal/telemetry && \
+	go test -run '^$$' -fuzz '^FuzzClientMessage$$' -fuzztime 60s ./internal/api && \
+	go test -run '^$$' -fuzz '^FuzzPolygon$$' -fuzztime 60s ./internal/fence && \
+	go test -run '^$$' -fuzz '^FuzzStarIsRefused$$' -fuzztime 60s ./internal/fence
+
+# Against a server that is already running.
+loadtest:
+	cd backend && go run ./cmd/loadtest
+
+# The app's connection code against a real server that is killed and restarted.
+chaos:
+	cd mobile && npm run chaos
