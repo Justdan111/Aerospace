@@ -182,8 +182,11 @@ func checkAnswers(ctx context.Context, conn *websocket.Conn, silent chan<- struc
 var errFlood = errors.New("too many messages")
 
 // limiter allows messagesPerSecond messages a second on average, and as many at once.
-// It is used by the goroutine that reads, and by no other.
+//
+// It needs a lock: while the writer closes a connection it reads too, to find the
+// client's close frame, and it may meet a ping while the reader handles a message.
 type limiter struct {
+	mu      sync.Mutex // guards tokens, last and over
 	tokens  float64
 	last    time.Time     // zero before the first message
 	flooded chan struct{} // closed at the first message over the limit
@@ -191,6 +194,8 @@ type limiter struct {
 }
 
 func (l *limiter) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.last.IsZero() {
 		l.tokens = messagesPerSecond
 	} else {

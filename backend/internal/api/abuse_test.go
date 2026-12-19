@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -172,6 +175,66 @@ func TestMessageFloodIsClosedWith1008(t *testing.T) {
 				nextOf(t, victim, "heartbeat")
 			})
 		})
+	}
+}
+
+// While the server closes a connection, the goroutine that closes also reads, and it
+// can meet a ping while the reader is still busy with the message before it.
+func TestLimiterIsSafeForTwoGoroutines(t *testing.T) {
+	for range 200 {
+		l := &limiter{flooded: make(chan struct{})}
+		var allowed atomic.Int64
+		var wg sync.WaitGroup
+		now := time.Now()
+		for range 2 {
+			wg.Go(func() {
+				for range 20 {
+					if l.allow(now) {
+						allowed.Add(1)
+					}
+				}
+			})
+		}
+		wg.Wait()
+		<-l.flooded
+		if allowed.Load() != messagesPerSecond {
+			t.Fatalf("%d allowed, want %d", allowed.Load(), messagesPerSecond)
+		}
+	}
+}
+
+// The same through the socket: clients send messages and pings as fast as they can
+// while the server closes them.
+func TestFloodDuringShutdown(t *testing.T) {
+	for range 20 {
+		r := newRig(t, 50, tcp)
+		var wg sync.WaitGroup
+		for range 10 {
+			c := r.dial(t)
+			wg.Go(func() {
+				for {
+					if _, _, err := c.Read(context.Background()); err != nil {
+						return
+					}
+				}
+			})
+			wg.Go(func() {
+				for c.Write(context.Background(), websocket.MessageText, []byte(`{"v":1,"type":"ping"}`)) == nil {
+				}
+			})
+			wg.Go(func() {
+				for {
+					ctx, cancel := context.WithTimeout(context.Background(), 100*time.Microsecond)
+					err := c.Ping(ctx)
+					cancel()
+					if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+						return
+					}
+				}
+			})
+		}
+		r.api.BeginShutdown()
+		wg.Wait()
 	}
 }
 
