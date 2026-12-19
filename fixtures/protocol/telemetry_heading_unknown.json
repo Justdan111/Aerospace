@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "telemetry",
+  "drone_id": "sim-1",
+  "lat": 9.0774,
+  "lon": 7.4041,
+  "rel_alt_m": 50,
+  "vn_mps": 3,
+  "ve_mps": 9.5,
+  "vd_mps": -0.38,
+  "heading_deg": null,
+  "fix": 3,
+  "sats": 14,
+  "state": "UNKNOWN",
+  "reasons": [],
+  "clearance_m": null,
+  "t_boot_ms": 201500,
+  "seq_tel": 1007
+}
