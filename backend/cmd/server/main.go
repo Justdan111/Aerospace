@@ -1,4 +1,5 @@
-// Command server streams simulated drone telemetry over WebSocket.
+// Command server monitors a simulated drone against a geofence and streams
+// telemetry and alerts over WebSocket.
 //
 // It is a portfolio simulation, not a flight-safety system.
 package main
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"geofencemonitor/backend/internal/api"
+	"geofencemonitor/backend/internal/engine"
+	"geofencemonitor/backend/internal/fence"
 	"geofencemonitor/backend/internal/hub"
 	"geofencemonitor/backend/internal/sim"
 	"geofencemonitor/backend/internal/telemetry"
@@ -64,12 +67,21 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
+	field, err := fence.Demo()
+	if err != nil {
+		return err
+	}
 	clients := hub.New(cfg.maxClients)
 	instanceID := rand.Text()
-	server := api.New(api.Config{
+	server, err := api.New(api.Config{
 		Hub: clients, Log: log, InstanceID: instanceID,
 		TickHz: cfg.tickHz, DroneID: droneID, OriginPatterns: cfg.origins,
+		Fence: field.Config(), SimToken: cfg.simToken, SwitchScenario: source.Switch,
 	})
+	if err != nil {
+		return err
+	}
+	monitor := engine.New(field, server)
 	httpServer := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 5 * time.Second, // a client that dribbles headers cannot hold a connection
@@ -88,7 +100,8 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	frames := make(chan telemetry.Frame)
 	failed := make(chan error, 2) // room for both senders, so neither can be stuck sending
 	workers.Go(func() { clients.Run(pipeline) })
-	workers.Go(func() { server.Stream(pipeline, frames) })
+	workers.Go(func() { server.Heartbeats(pipeline) })
+	workers.Go(func() { monitor.Run(pipeline, frames) })
 	workers.Go(func() {
 		if err := source.Run(pipeline, frames); pipeline.Err() == nil {
 			failed <- fmt.Errorf("telemetry source stopped: %w", err)
@@ -100,7 +113,8 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 		}
 	})
 	log.Info("listening", "addr", ln.Addr().String(), "instance_id", instanceID,
-		"scenario", cfg.scenario, "tick_hz", cfg.tickHz, "max_clients", cfg.maxClients)
+		"scenario", cfg.scenario, "tick_hz", cfg.tickHz, "max_clients", cfg.maxClients,
+		"fence", field.Config().Name, "sim_control", cfg.simToken != "")
 
 	var runErr error
 	select {

@@ -1,34 +1,95 @@
 package sim
 
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+)
+
+// The scenario files live here, and not in the repo's fixtures folder, because
+// go:embed cannot reach outside the module (the same reason as fence.json).
+//
+//go:embed scenarios/*.json
+var scenarioFiles embed.FS
+
+// ErrUnknownScenario is returned for a name with no scenario file.
+var ErrUnknownScenario = errors.New("unknown scenario")
+
+// scenario is a scripted flight (SPEC §10): either waypoints flown at a given
+// speed, or one fixed position per tick. The files also hold "notes" for the
+// reader, and "run_ms" and "expect" for the engine's tests; none of those are
+// read here, so the simulator cannot know what it is expected to cause.
+type scenario struct {
+	SpeedMps  float64    `json:"speed_mps"`
+	NoiseM    float64    `json:"noise_m"` // standard deviation of the GPS error, per axis
+	Loop      bool       `json:"loop"`    // fly the waypoints for ever; otherwise hover at the last one
+	Waypoints []waypoint `json:"waypoints"`
+	Positions []waypoint `json:"positions"` // one per tick, then hold the last
+	NoFix     *window    `json:"no_fix"`    // frames arrive without a GPS fix
+	NoLink    *window    `json:"no_link"`   // no frames arrive
+}
+
 // waypoint is a point to fly through.
 type waypoint struct {
-	lat, lon float64 // degrees
-	relAltM  float64 // metres above home
+	Lat      float64 `json:"lat"`
+	Lon      float64 `json:"lon"`
+	AltM     float64 `json:"alt_m"`     // above home
+	SpeedMps float64 `json:"speed_mps"` // speed towards this waypoint; 0 means the scenario's speed
 }
 
-// scenario is a scripted flight: a closed loop of waypoints flown at constant
-// speed. Phase 2 adds the breach scenarios of SPEC §10.
-type scenario struct {
-	waypoints []waypoint
-	speedMps  float64
-	noiseM    float64 // standard deviation of the simulated GPS error, per axis
+// window is a span of flight time, including its start and excluding its end.
+type window struct {
+	FromMs uint32 `json:"from_ms"`
+	ToMs   uint32 `json:"to_ms"`
 }
 
-var scenarios = map[string]scenario{
-	// A 260 × 120 m rectangle in the lower leg of the demo fence, flown
-	// anticlockwise. SPEC §3.5 gives the fence: measured from its SW corner
-	// (9.076500, 7.398600) the rectangle spans 270..530 m east and 65..185 m
-	// north, which keeps it 64 m or more from every edge (SPEC §10 asks for 60).
-	// The altitude changes so that the stream contains real climbs and
-	// descents; it stays 60 m under the 120 m ceiling.
-	"patrol": {
-		waypoints: []waypoint{
-			{9.077085, 7.401059, 40},
-			{9.077085, 7.403427, 60},
-			{9.078164, 7.403427, 60},
-			{9.078164, 7.401059, 40},
-		},
-		speedMps: 10,
-		noiseM:   0.3,
-	},
+func (w *window) contains(ms uint32) bool { return w != nil && ms >= w.FromMs && ms < w.ToMs }
+
+// scenarios is filled once at start-up. A broken file is a mistake in the program
+// itself, so it panics, and any test run shows it.
+var scenarios = loadScenarios()
+
+func loadScenarios() map[string]scenario {
+	entries, err := scenarioFiles.ReadDir("scenarios")
+	if err != nil {
+		panic(err)
+	}
+	out := make(map[string]scenario)
+	for _, e := range entries {
+		data, err := scenarioFiles.ReadFile(path.Join("scenarios", e.Name()))
+		if err != nil {
+			panic(err)
+		}
+		var sc scenario
+		if err := json.Unmarshal(data, &sc); err != nil {
+			panic(fmt.Sprintf("scenario %s: %v", e.Name(), err))
+		}
+		if len(sc.Positions) == 0 && (len(sc.Waypoints) < 2 || sc.SpeedMps <= 0) {
+			panic(fmt.Sprintf("scenario %s: needs positions, or two waypoints and a speed", e.Name()))
+		}
+		out[strings.TrimSuffix(e.Name(), ".json")] = sc
+	}
+	return out
+}
+
+// Scenarios returns the names of all scenarios, sorted.
+func Scenarios() []string {
+	names := make([]string, 0, len(scenarios))
+	for name := range scenarios {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func findScenario(name string) (scenario, error) {
+	sc, ok := scenarios[name]
+	if !ok {
+		return scenario{}, fmt.Errorf("%w %q", ErrUnknownScenario, name)
+	}
+	return sc, nil
 }

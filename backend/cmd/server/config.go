@@ -12,12 +12,19 @@ type config struct {
 	scenario   string
 	maxClients int
 	origins    []string // extra browser origins; native apps need none
+	simToken   string   // empty turns the scenario endpoint off
 }
+
+// minTokenLen makes guessing hopeless, because wrong guesses are not rate limited.
+const minTokenLen = 16
 
 // loadConfig reads the environment through getenv, which tests replace with a
 // map. A bad value is an error, never a silent fallback to the default.
 func loadConfig(getenv func(string) string) (config, error) {
-	cfg := config{scenario: getenv("SIM_SCENARIO")}
+	cfg := config{scenario: getenv("SIM_SCENARIO"), simToken: getenv("SIM_TOKEN")}
+	if cfg.simToken != "" && len(cfg.simToken) < minTokenLen {
+		return config{}, fmt.Errorf("SIM_TOKEN must have at least %d characters", minTokenLen) // never print it
+	}
 	if cfg.scenario == "" {
 		cfg.scenario = "patrol"
 	}

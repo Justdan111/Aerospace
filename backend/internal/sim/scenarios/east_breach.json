@@ -1,0 +1,23 @@
+{
+  "notes": [
+    "SPEC 5.1 out-and-back: y = 100 m, x from 520 m to 640 m and back to 520 m, where x = 600 m is the east edge (lon 7.404064). Tick n is sent at (n+1) x 200 ms.",
+    "Several 5.1 ticks sit exactly on a threshold (40.00, 50.00, 0.00 m) while degE7 rounds positions to about 1 cm, so a path through the exact planar numbers would change state a tick late.",
+    "The outbound leg therefore starts 1 cm further east and flies at 9.999 m/s, which puts every threshold a few millimetres on the intended side. The first waypoint is one step before tick 0."
+  ],
+  "speed_mps": 10,
+  "noise_m": 0,
+  "loop": false,
+  "waypoints": [
+    {"lat": 9.07739932, "lon": 7.403317295, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404428292, "alt_m": 50, "speed_mps": 9.999},
+    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50}
+  ],
+  "run_ms": 30000,
+  "expect": [
+    {"at_ms": 600, "from": "UNKNOWN", "to": "INSIDE", "reasons": []},
+    {"at_ms": 4200, "from": "INSIDE", "to": "WARNING", "reasons": []},
+    {"at_ms": 8400, "from": "WARNING", "to": "BREACH", "reasons": [ "OUTSIDE_INCLUSION" ]},
+    {"at_ms": 18000, "from": "BREACH", "to": "WARNING", "reasons": []},
+    {"at_ms": 21200, "from": "WARNING", "to": "INSIDE", "reasons": []}
+  ]
+}

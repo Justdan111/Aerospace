@@ -4,7 +4,61 @@
   "instance_id": "TESTINSTANCE",
   "server_time": "2026-12-19T15:04:05.123Z",
   "tick_hz": 5,
-  "fence": null,
-  "latest_alert_seq": 0,
-  "state": "UNKNOWN"
+  "fence": {
+    "name": "demo-field",
+    "inclusion": [
+      [
+        9.0765,
+        7.3986
+      ],
+      [
+        9.0765,
+        7.404064
+      ],
+      [
+        9.078748,
+        7.404064
+      ],
+      [
+        9.078748,
+        7.401332
+      ],
+      [
+        9.080547,
+        7.401332
+      ],
+      [
+        9.080547,
+        7.3986
+      ]
+    ],
+    "exclusion": [
+      [
+        [
+          9.077399,
+          7.399511
+        ],
+        [
+          9.077399,
+          7.400421
+        ],
+        [
+          9.078299,
+          7.400421
+        ],
+        [
+          9.078299,
+          7.399511
+        ]
+      ]
+    ],
+    "alt_max_m": 120,
+    "alt_min_m": null,
+    "warn_margin_m": 40,
+    "hysteresis_m": 10,
+    "clear_ticks": 5,
+    "unknown_clear_ticks": 3
+  },
+  "latest_alert_seq": 17,
+  "state": "BREACH"
 }

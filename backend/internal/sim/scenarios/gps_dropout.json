@@ -1,0 +1,21 @@
+{
+  "notes": [
+    "The patrol, but the GPS fix drops to 1 from 10 s to 13 s. The third frame after the fix returns is at 13.4 s."
+  ],
+  "speed_mps": 10,
+  "noise_m": 0.3,
+  "loop": true,
+  "waypoints": [
+    {"lat": 9.077085, "lon": 7.401059, "alt_m": 40},
+    {"lat": 9.077085, "lon": 7.403427, "alt_m": 60},
+    {"lat": 9.078164, "lon": 7.403427, "alt_m": 60},
+    {"lat": 9.078164, "lon": 7.401059, "alt_m": 40}
+  ],
+  "no_fix": {"from_ms": 10000, "to_ms": 13000},
+  "run_ms": 30000,
+  "expect": [
+    {"at_ms": 600, "from": "UNKNOWN", "to": "INSIDE", "reasons": []},
+    {"at_ms": 10000, "from": "INSIDE", "to": "UNKNOWN", "reasons": []},
+    {"at_ms": 13400, "from": "UNKNOWN", "to": "INSIDE", "reasons": []}
+  ]
+}
