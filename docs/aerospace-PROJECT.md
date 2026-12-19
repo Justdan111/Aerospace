@@ -171,11 +171,11 @@ app deliberately uses only libraries in Expo Go so any of these is a small chang
 ## Phases
 | Phase | Day | Outcome |
 |---|---|---|
-| [1](PHASE1.md) | 1 | Go server, telemetry model, deterministic simulator, WebSocket streaming of raw telemetry |
-| [2](PHASE2.md) | 2 | Geofence engine, state machine, alerts, resume — proven with test vectors and planted bugs |
-| [3](PHASE3.md) | 3 | Expo app: resilient connection, live map, HUD, alerts, haptics |
-| [4](PHASE4.md) | 4 | Hardening: slow clients, abuse, races, load test, chaos test, data-quality checks |
-| [5](PHASE5.md) | 5 | Deploy to Render, verify over `wss://`, README, demo clip |
+| [1](aerospace-PHASE1.md) | 1 | Go server, telemetry model, deterministic simulator, WebSocket streaming of raw telemetry |
+| [2](aerospace-PHASE2.md) | 2 | Geofence engine, state machine, alerts, resume — proven with test vectors and planted bugs |
+| [3](aerospace-PHASE3.md) | 3 | Expo app: resilient connection, live map, HUD, alerts, haptics |
+| [4](aerospace-PHASE4.md) | 4 | Hardening: slow clients, abuse, races, load test, chaos test, data-quality checks |
+| [5](aerospace-PHASE5.md) | 5 | Deploy to Render, verify over `wss://`, README, demo clip |
 
 ## Future (explicitly not now)
 - **Phase 6 — real MAVLink input.** A second `Source` that reads `GLOBAL_POSITION_INT` from
