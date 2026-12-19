@@ -31,6 +31,13 @@ type Config struct {
 type SimSource struct {
 	cfg      Config
 	scenario scenario
+	switches chan plan
+}
+
+// plan is a request to start a different flight.
+type plan struct {
+	scenario scenario
+	seed     uint64
 }
 
 // Compile-time check that *SimSource satisfies the interface.
@@ -38,9 +45,9 @@ var _ telemetry.Source = (*SimSource)(nil)
 
 // New checks cfg and returns a source ready to Run.
 func New(cfg Config) (*SimSource, error) {
-	sc, ok := scenarios[cfg.Scenario]
-	if !ok {
-		return nil, fmt.Errorf("unknown scenario %q", cfg.Scenario)
+	sc, err := findScenario(cfg.Scenario)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.TickHz < 1 || cfg.TickHz > maxTickHz {
 		return nil, fmt.Errorf("tick rate %d Hz is outside 1..%d", cfg.TickHz, maxTickHz)
@@ -48,7 +55,23 @@ func New(cfg Config) (*SimSource, error) {
 	if cfg.Clock == nil {
 		return nil, errors.New("clock is required")
 	}
-	return &SimSource{cfg: cfg, scenario: sc}, nil
+	return &SimSource{cfg: cfg, scenario: sc, switches: make(chan plan)}, nil
+}
+
+// Switch makes a running source abandon its flight and start another from the
+// beginning. The vehicle clock restarts too, as if the drone had rebooted. It
+// waits for Run to pick up the request, or for ctx to end.
+func (s *SimSource) Switch(ctx context.Context, name string, seed uint64) error {
+	sc, err := findScenario(name)
+	if err != nil {
+		return err
+	}
+	select {
+	case s.switches <- plan{sc, seed}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Run implements telemetry.Source. Each call flies the scenario from the
@@ -62,11 +85,17 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case p := <-s.switches:
+			fl = newFlight(p.scenario, p.seed, s.cfg.TickHz)
+			continue
 		case <-ticks: // the value is ignored: frames depend on the count of ticks, never on the time
 		}
 		frame, err := fl.step()
 		if err != nil {
 			return err
+		}
+		if fl.sc.NoLink.contains(frame.TBootMs) {
+			continue // the drone flies on, but nobody hears from it
 		}
 		select {
 		case <-ctx.Done():
@@ -77,13 +106,15 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 }
 
 // flight is the state of one simulated flight, in metres on a flat plane
-// centred on the first waypoint.
+// centred on origin.
 type flight struct {
 	sc     scenario
+	origin waypoint
 	rng    *rand.Rand
 	tickHz int
 	tick   int
 	target int // index of the waypoint being flown to
+	done   bool
 	pos    vec
 	cosLat float64
 }
@@ -93,66 +124,86 @@ type flight struct {
 type vec struct{ n, e, u float64 }
 
 func newFlight(sc scenario, seed uint64, tickHz int) *flight {
+	origin := append(sc.Positions, sc.Waypoints...)[0] // whichever kind this scenario uses
 	f := &flight{
 		sc:     sc,
+		origin: origin,
 		rng:    rand.New(rand.NewPCG(seed, seed)),
 		tickHz: tickHz,
 		target: 1,
-		cosLat: math.Cos(sc.waypoints[0].lat * math.Pi / 180),
+		cosLat: math.Cos(origin.Lat * math.Pi / 180),
 	}
-	f.pos = f.local(sc.waypoints[0])
+	f.pos = f.local(origin)
 	return f
 }
 
-// local converts a waypoint to metres from the first waypoint.
+// local converts a waypoint to metres from origin.
 func (f *flight) local(w waypoint) vec {
-	origin := f.sc.waypoints[0]
 	return vec{
-		n: (w.lat - origin.lat) * metresPerDegree,
-		e: (w.lon - origin.lon) * metresPerDegree * f.cosLat,
-		u: w.relAltM,
+		n: (w.Lat - f.origin.Lat) * metresPerDegree,
+		e: (w.Lon - f.origin.Lon) * metresPerDegree * f.cosLat,
+		u: w.AltM,
 	}
+}
+
+// move advances the position by one tick and returns the velocity used.
+func (f *flight) move() vec {
+	if len(f.sc.Positions) > 0 {
+		f.pos = f.local(f.sc.Positions[min(f.tick, len(f.sc.Positions))-1])
+		return vec{}
+	}
+	dt := 1 / float64(f.tickHz)
+
+	// Closer than one step to the waypoint: turn for the next one. This cuts the
+	// corner slightly and can never overshoot it.
+	d, dist, speed := f.toTarget()
+	if !f.done && dist < speed*dt {
+		if f.target == len(f.sc.Waypoints)-1 && !f.sc.Loop {
+			f.done = true
+		} else {
+			f.target = (f.target + 1) % len(f.sc.Waypoints)
+			d, dist, speed = f.toTarget()
+		}
+	}
+	if f.done {
+		return vec{}
+	}
+	k := speed / dist
+	vel := vec{d.n * k, d.e * k, d.u * k}
+	f.pos.n += vel.n * dt
+	f.pos.e += vel.e * dt
+	f.pos.u += vel.u * dt
+	return vel
 }
 
 // step advances the flight by one tick and returns what the drone reports.
 func (f *flight) step() (telemetry.Frame, error) {
 	f.tick++
-	dt := 1 / float64(f.tickHz)
-	stepM := f.sc.speedMps * dt
-
-	// Closer than one step to the waypoint: turn for the next one. This cuts the
-	// corner slightly and can never overshoot it.
-	d, dist := f.toTarget()
-	if dist < stepM {
-		f.target = (f.target + 1) % len(f.sc.waypoints)
-		d, dist = f.toTarget()
-	}
-	k := f.sc.speedMps / dist
-	vel := vec{d.n * k, d.e * k, d.u * k}
-
-	f.pos.n += vel.n * dt
-	f.pos.e += vel.e * dt
-	f.pos.u += vel.u * dt
+	vel := f.move()
 
 	// GPS noise goes on the reported position only. Adding it to f.pos would
 	// turn it into a random walk and the drone would drift away. The three
 	// draws are separate statements so their order is obvious and fixed.
-	noiseN := f.rng.NormFloat64() * f.sc.noiseM
-	noiseE := f.rng.NormFloat64() * f.sc.noiseM
-	noiseU := f.rng.NormFloat64() * f.sc.noiseM
+	noiseN := f.rng.NormFloat64() * f.sc.NoiseM
+	noiseE := f.rng.NormFloat64() * f.sc.NoiseM
+	noiseU := f.rng.NormFloat64() * f.sc.NoiseM
 
-	origin := f.sc.waypoints[0]
+	bootMs := uint32(f.tick * 1000 / f.tickHz)
+	fix, sats := 3, 14
+	if f.sc.NoFix.contains(bootMs) {
+		fix, sats = 1, 3
+	}
 	wire, err := telemetry.ToWire(telemetry.Frame{
-		TBootMs:    uint32(f.tick * 1000 / f.tickHz),
-		Lat:        origin.lat + (f.pos.n+noiseN)/metresPerDegree,
-		Lon:        origin.lon + (f.pos.e+noiseE)/(metresPerDegree*f.cosLat),
+		TBootMs:    bootMs,
+		Lat:        f.origin.Lat + (f.pos.n+noiseN)/metresPerDegree,
+		Lon:        f.origin.Lon + (f.pos.e+noiseE)/(metresPerDegree*f.cosLat),
 		RelAltM:    f.pos.u + noiseU,
 		VNorth:     vel.n,
 		VEast:      vel.e,
 		VDown:      -vel.u, // climbing (positive up) is negative down
 		HeadingDeg: headingFrom(vel.n, vel.e),
-		Fix:        3,
-		Sats:       14,
+		Fix:        fix,
+		Sats:       sats,
 	}, homeAltM)
 	if err != nil {
 		return telemetry.Frame{}, fmt.Errorf("tick %d: %w", f.tick, err)
@@ -162,11 +213,17 @@ func (f *flight) step() (telemetry.Frame, error) {
 	return telemetry.FromWire(wire)
 }
 
-// toTarget returns the vector to the current target and its length.
-func (f *flight) toTarget() (vec, float64) {
-	t := f.local(f.sc.waypoints[f.target])
-	d := vec{t.n - f.pos.n, t.e - f.pos.e, t.u - f.pos.u}
-	return d, math.Sqrt(d.n*d.n + d.e*d.e + d.u*d.u)
+// toTarget returns the vector to the current target, its length, and the speed to
+// fly there.
+func (f *flight) toTarget() (d vec, dist, speed float64) {
+	w := f.sc.Waypoints[f.target]
+	t := f.local(w)
+	d = vec{t.n - f.pos.n, t.e - f.pos.e, t.u - f.pos.u}
+	speed = f.sc.SpeedMps
+	if w.SpeedMps > 0 {
+		speed = w.SpeedMps
+	}
+	return d, math.Sqrt(d.n*d.n + d.e*d.e + d.u*d.u), speed
 }
 
 // headingFrom derives a compass heading from the ground velocity. A vehicle

@@ -62,7 +62,7 @@ func patrolFrames(t *testing.T, seed uint64, n int, startDelay time.Duration) []
 	t.Helper()
 	var frames []telemetry.Frame
 	synctest.Test(t, func(t *testing.T) {
-		time.Sleep(startDelay)
+		synctest.Sleep(startDelay)
 		frames = collect(t, newSource(t, patrolConfig(seed)), n)
 	})
 	return frames
@@ -208,13 +208,23 @@ func TestPatrolFramesAreTrustedAndFlyAtTenMetresPerSecond(t *testing.T) {
 	}
 }
 
+// noiselessPatrol is the true path of the patrol, without simulated GPS error. The
+// source must be created inside the bubble: it owns a channel, and fake time
+// stands still while a goroutine waits on a channel from outside.
+func noiselessPatrol(t *testing.T, n int) (frames []telemetry.Frame) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		src := newSource(t, patrolConfig(42))
+		src.scenario.NoiseM = 0
+		frames = collect(t, src, n)
+	})
+	return frames
+}
+
 // With noise off, each position must be the previous one plus velocity × dt.
 // Altitude goes UP when VDown is NEGATIVE.
 func TestPositionIntegratesVelocity(t *testing.T) {
-	src := newSource(t, patrolConfig(42))
-	src.scenario.noiseM = 0
-	var frames []telemetry.Frame
-	synctest.Test(t, func(t *testing.T) { frames = collect(t, src, 600) })
+	frames := noiselessPatrol(t, 600)
 
 	const dt = 0.2
 	const tol = 0.02 // degE7 rounding (~1 cm each end) plus cm/s rounding × dt
@@ -245,10 +255,7 @@ func TestPositionIntegratesVelocity(t *testing.T) {
 
 func TestReportedNoiseIsAboutThirtyCentimetres(t *testing.T) {
 	noisy := patrolFrames(t, 42, 3000, 0)
-	clean := newSource(t, patrolConfig(42))
-	clean.scenario.noiseM = 0
-	var truth []telemetry.Frame
-	synctest.Test(t, func(t *testing.T) { truth = collect(t, clean, 3000) })
+	truth := noiselessPatrol(t, 3000)
 
 	var sumSq float64
 	for i := range noisy {
@@ -334,6 +341,77 @@ func TestHeadingIsUnknownWhenNotMoving(t *testing.T) {
 			t.Errorf("headingFrom(%v, %v) = %v, want %v", tt.north, tt.east, h, tt.want)
 		}
 	}
+}
+
+func TestEveryScenarioIsDeterministic(t *testing.T) {
+	for _, name := range Scenarios() {
+		t.Run(name, func(t *testing.T) {
+			run := func(delay time.Duration) (out []byte) {
+				synctest.Test(t, func(t *testing.T) {
+					synctest.Sleep(delay)
+					cfg := patrolConfig(7)
+					cfg.Scenario = name
+					out = encode(t, collect(t, newSource(t, cfg), 200))
+				})
+				return out
+			}
+			if !bytes.Equal(run(0), run(time.Hour+time.Millisecond)) {
+				t.Error("two runs with the same seed differ")
+			}
+		})
+	}
+}
+
+func TestFlightHoldsStillAfterItsLastWaypoint(t *testing.T) {
+	var frames []telemetry.Frame
+	synctest.Test(t, func(t *testing.T) {
+		cfg := patrolConfig(1)
+		cfg.Scenario = "east_breach"
+		frames = collect(t, newSource(t, cfg), 200)
+	})
+	a, b := frames[198], frames[199]
+	if a.Lat != b.Lat || a.Lon != b.Lon {
+		t.Error("still moving after the last waypoint")
+	}
+	if b.VEast != 0 || b.HeadingDeg != nil {
+		t.Errorf("hovering with velocity %v and heading %v, want 0 and unknown", b.VEast, b.HeadingDeg)
+	}
+}
+
+func TestSwitchScenario(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := newSource(t, patrolConfig(42))
+		out := make(chan telemetry.Frame)
+		go src.Run(t.Context(), out)
+		for range 10 {
+			<-out
+		}
+		if err := src.Switch(t.Context(), "nope", 1); !errors.Is(err, ErrUnknownScenario) {
+			t.Errorf("unknown scenario: err = %v, want ErrUnknownScenario", err)
+		}
+		if err := src.Switch(t.Context(), "east_breach", 7); err != nil {
+			t.Fatal(err)
+		}
+		var got []telemetry.Frame
+		for range 20 {
+			got = append(got, <-out)
+		}
+		cfg := patrolConfig(7)
+		cfg.Scenario = "east_breach"
+		if want := collect(t, newSource(t, cfg), 20); !bytes.Equal(encode(t, got), encode(t, want)) {
+			t.Error("after Switch the frames are not those of a fresh east_breach flight")
+		}
+	})
+}
+
+func TestSwitchGivesUpWhenNothingIsRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := newSource(t, patrolConfig(1)).Switch(ctx, "patrol", 1); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want DeadlineExceeded", err)
+		}
+	})
 }
 
 func TestNewRejectsBadConfig(t *testing.T) {

@@ -16,6 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"geofencemonitor/backend/internal/engine"
+	"geofencemonitor/backend/internal/fence"
 	"geofencemonitor/backend/internal/hub"
 	"geofencemonitor/backend/internal/telemetry"
 
@@ -43,10 +45,17 @@ func newRig(t *testing.T, maxClients int, nw network, origins ...string) *rig {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h := hub.New(maxClients)
-	s := New(Config{
+	fc, err := fence.Demo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{
 		Hub: h, Log: slog.New(slog.DiscardHandler), InstanceID: "TESTINSTANCE",
-		TickHz: 5, DroneID: "sim-1", OriginPatterns: origins,
+		TickHz: 5, DroneID: "sim-1", OriginPatterns: origins, Fence: fc.Config(),
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := &rig{api: s, hub: h, frames: make(chan telemetry.Frame)}
 	switch nw {
 	case tcp:
@@ -63,7 +72,8 @@ func newRig(t *testing.T, maxClients int, nw network, origins ...string) *rig {
 		r.http.Client().Transport.(*http.Transport).DialContext = ln.dial
 	}
 	go h.Run(ctx)
-	go s.Stream(ctx, r.frames)
+	go s.Heartbeats(ctx)
+	go engine.New(fc, s).Run(ctx, r.frames)
 	t.Cleanup(func() {
 		s.BeginShutdown()
 		r.http.Close()
@@ -192,14 +202,16 @@ func TestStreamCadence(t *testing.T) {
 			switch m := next(t, c); m["type"] {
 			case "telemetry":
 				telemetryCount++
-				if m["state"] != "UNKNOWN" {
-					t.Fatalf("state = %v, want UNKNOWN in Phase 1", m["state"])
+				// goldenFrame is outside the fence; leaving UNKNOWN takes 3 ticks.
+				if want := map[bool]string{true: "UNKNOWN", false: "BREACH"}[telemetryCount < 3]; m["state"] != want {
+					t.Fatalf("frame %d: state = %v, want %v", telemetryCount, m["state"], want)
 				}
 				if m["seq_tel"] != float64(telemetryCount) {
 					t.Fatalf("seq_tel = %v, want %d", m["seq_tel"], telemetryCount)
 				}
 			case "heartbeat":
 				heartbeats++
+			case "alert":
 			default:
 				t.Fatalf("unexpected message %v", m)
 			}
@@ -248,21 +260,36 @@ func TestPingIsAnsweredWithPong(t *testing.T) {
 	})
 }
 
-func TestUnknownInputIsDiscarded(t *testing.T) {
+// SPEC §6: tell the client, and keep the connection.
+func TestBadInputGetsAnErrorAndTheConnectionSurvives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, 10, memory)
 		c := r.dial(t)
 		next(t, c) // hello
-		for _, msg := range []string{"not json", "", "[]", "null", `{"v":1,"type":"nope"}`, `{"v":2,"type":"ping","client_time":1}`} {
-			send(t, c, msg)
+		for _, tt := range []struct{ msg, code string }{
+			{"not json", "bad_message"},
+			{"", "bad_message"},
+			{"[]", "bad_message"},
+			{`{"v":1,"type":"resume","last_alert_seq":-1}`, "bad_message"},
+			{`{"v":1,"type":"resume","last_alert_seq":"3"}`, "bad_message"},
+			{"null", "unsupported"},
+			{`{"v":1,"type":"nope"}`, "unsupported"},
+			{`{"v":2,"type":"ping","client_time":1}`, "unsupported"},
+		} {
+			send(t, c, tt.msg)
+			if m := nextOf(t, c, "error"); m["code"] != tt.code {
+				t.Errorf("%q: code = %v, want %v", tt.msg, m["code"], tt.code)
+			}
 		}
 		if err := c.Write(t.Context(), websocket.MessageBinary, []byte(`{"v":1,"type":"ping","client_time":2}`)); err != nil {
 			t.Fatal(err)
 		}
+		if m := nextOf(t, c, "error"); m["code"] != "unsupported" {
+			t.Errorf("binary message: %v", m)
+		}
 		send(t, c, `{"v":1,"type":"ping","client_time":3}`)
-		// The connection survived, and the only pong is for the one good ping.
 		if pong := nextOf(t, c, "pong"); pong["client_time"] != float64(3) {
-			t.Errorf("first pong echoes %v, want 3", pong["client_time"])
+			t.Errorf("pong echoes %v, want 3", pong["client_time"])
 		}
 	})
 }
@@ -369,7 +396,7 @@ func TestHealthzAndClientLimit(t *testing.T) {
 		r := newRig(t, 2, memory)
 		next(t, r.dial(t))
 		next(t, r.dial(t))
-		time.Sleep(90 * time.Second)
+		synctest.Sleep(90 * time.Second)
 
 		if _, resp, err := r.tryDial(t.Context(), nil); err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
 			t.Errorf("third client: resp %v err %v, want 503", resp, err)
@@ -473,8 +500,10 @@ func TestNoGoroutineLeakAfter100Clients(t *testing.T) {
 // settledGoroutines waits for the goroutine count to stop changing.
 func settledGoroutines() int {
 	last, same := runtime.NumGoroutine(), 0
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
 	for range 200 {
-		time.Sleep(5 * time.Millisecond)
+		<-poll.C
 		if n := runtime.NumGoroutine(); n == last {
 			if same++; same == 10 {
 				break
@@ -490,12 +519,14 @@ func settledGoroutines() int {
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
 	for !cond() {
 		if time.Now().After(deadline) {
 			buf := make([]byte, 1<<16)
 			t.Fatalf("timed out waiting for %s (goroutines: %d)\n%s",
 				what, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
 		}
-		time.Sleep(5 * time.Millisecond)
+		<-poll.C
 	}
 }

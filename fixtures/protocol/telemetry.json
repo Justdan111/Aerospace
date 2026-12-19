@@ -11,9 +11,11 @@
   "heading_deg": 72.5,
   "fix": 3,
   "sats": 14,
-  "state": "UNKNOWN",
-  "reasons": [],
-  "clearance_m": null,
+  "state": "BREACH",
+  "reasons": [
+    "OUTSIDE_INCLUSION"
+  ],
+  "clearance_m": -2.0,
   "t_boot_ms": 201500,
   "seq_tel": 1007
 }

@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "alert",
+  "seq": 17,
+  "drone_id": "sim-1",
+  "from": "WARNING",
+  "to": "UNKNOWN",
+  "reasons": [],
+  "clearance_m": null,
+  "lat": 9.0774,
+  "lon": 7.4041,
+  "rel_alt_m": 50,
+  "t_boot_ms": 201500
+}

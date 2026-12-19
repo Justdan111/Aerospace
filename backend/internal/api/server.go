@@ -3,13 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"geofencemonitor/backend/internal/engine"
+	"geofencemonitor/backend/internal/fence"
 	"geofencemonitor/backend/internal/hub"
-	"geofencemonitor/backend/internal/telemetry"
 )
 
 const heartbeatInterval = time.Second
@@ -22,21 +26,47 @@ type Config struct {
 	TickHz         int
 	DroneID        string
 	OriginPatterns []string // browser origins allowed besides the server's own host
+	Fence          fence.Config
+
+	// SimToken protects the scenario endpoint. Empty means there is no such
+	// endpoint. SwitchScenario does the work.
+	SimToken       string
+	SwitchScenario func(ctx context.Context, name string, seed uint64) error
 }
 
-// Server serves /healthz and /ws.
+// Server is the HTTP and WebSocket side. It is also the engine's Sink.
 type Server struct {
 	cfg     Config
 	started time.Time
+	latest  atomic.Pointer[situation] // written by the engine's goroutine, read by any
+	control *scenarioControl          // nil when there is no SimToken
 
 	closing   chan struct{} // closed by BeginShutdown; every WebSocket handler watches it
 	closeOnce sync.Once
 	handlers  sync.WaitGroup // running WebSocket handlers
 }
 
-// New returns a server. The caller must also run cfg.Hub and Stream.
-func New(cfg Config) *Server {
-	return &Server{cfg: cfg, started: time.Now(), closing: make(chan struct{})}
+// situation is the outcome of the most recent alert. It is replaced as a whole and
+// never modified, so a reader always sees a state and number that belong together.
+type situation struct {
+	alertSeq uint64
+	state    fence.State
+}
+
+var _ engine.Sink = (*Server)(nil)
+
+// New returns a server. The caller must also run cfg.Hub, Heartbeats, and an
+// engine that has the server as its Sink.
+func New(cfg Config) (*Server, error) {
+	s := &Server{cfg: cfg, started: time.Now(), closing: make(chan struct{})}
+	s.latest.Store(&situation{state: fence.Unknown})
+	if cfg.SimToken != "" {
+		if cfg.SwitchScenario == nil {
+			return nil, errors.New("api: SimToken is set but SwitchScenario is not")
+		}
+		s.control = newScenarioControl(cfg.SimToken, cfg.SwitchScenario)
+	}
+	return s, nil
 }
 
 // Handler returns the routes. The method in each pattern makes the mux answer
@@ -45,6 +75,12 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /ws", s.handleWS)
+	mux.HandleFunc("GET /v1/alerts", s.handleAlerts)
+	if s.control != nil {
+		// Not registered at all without a token, so it looks like any other unknown
+		// path: a 404.
+		mux.Handle("POST /v1/sim/scenario", s.control)
+	}
 	return mux
 }
 
@@ -61,38 +97,80 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// Stream encodes frames and heartbeats and broadcasts them until ctx ends.
-//
-// Each message is marshalled here exactly once, however many clients there are.
-//
-// TODO(Phase 2): the geofence engine goes between frames and this function and
-// supplies state, reasons and clearance.
-func (s *Server) Stream(ctx context.Context, frames <-chan telemetry.Frame) {
-	heartbeat := time.NewTicker(heartbeatInterval)
-	defer heartbeat.Stop()
-	var seq uint64
+// handleAlerts returns the stored alerts after ?since=SEQ, or all of them.
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	var since uint64
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		var err error
+		if since, err = strconv.ParseUint(raw, 10, 64); err != nil {
+			http.Error(w, "since must be a whole number, 0 or more", http.StatusBadRequest)
+			return
+		}
+	}
+	msgs, latest := s.cfg.Hub.AlertsAfter(since)
+	alerts := make([]json.RawMessage, len(msgs))
+	for i, m := range msgs {
+		alerts[i] = m
+	}
+	w.Header().Set("Content-Type", "application/json")
+	err := json.NewEncoder(w).Encode(struct {
+		InstanceID     string            `json:"instance_id"`
+		LatestAlertSeq uint64            `json:"latest_alert_seq"`
+		Alerts         []json.RawMessage `json:"alerts"`
+	}{s.cfg.InstanceID, latest, alerts})
+	if err != nil {
+		s.cfg.Log.Debug("alerts write failed", "err", err)
+	}
+}
+
+// Telemetry implements engine.Sink. The message is marshalled here exactly once,
+// however many clients there are.
+func (s *Server) Telemetry(u engine.Update) {
+	if data, ok := s.encode(newTelemetry(s.cfg.DroneID, u)); ok {
+		s.cfg.Hub.BroadcastTelemetry(data)
+	}
+}
+
+// Alert implements engine.Sink.
+func (s *Server) Alert(a engine.Alert) {
+	// Before publishing, so that a client can never be told about an alert and
+	// then greeted with the state from before it.
+	s.latest.Store(&situation{alertSeq: a.Seq, state: a.To})
+
+	msg, ok1 := s.encode(newAlert(s.cfg.DroneID, a, false))
+	gapMsg, ok2 := s.encode(newAlert(s.cfg.DroneID, a, true))
+	if ok1 && ok2 {
+		s.cfg.Hub.PublishAlert(hub.Alert{Seq: a.Seq, Msg: msg, GapMsg: gapMsg})
+	}
+}
+
+// Heartbeats broadcasts a heartbeat every second until ctx ends. It is separate
+// from the telemetry on purpose: "the server is alive" and "the drone is talking"
+// are different facts.
+func (s *Server) Heartbeats(ctx context.Context) {
+	ticker := time.NewTicker(heartbeatInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case f := <-frames:
-			seq++
-			s.publish(s.cfg.Hub.BroadcastTelemetry, newTelemetry(s.cfg.DroneID, seq, f))
-		case now := <-heartbeat.C:
-			s.publish(s.cfg.Hub.BroadcastHeartbeat, newHeartbeat(now))
+		case now := <-ticker.C:
+			if data, ok := s.encode(newHeartbeat(now, s.latest.Load().alertSeq)); ok {
+				s.cfg.Hub.BroadcastHeartbeat(data)
+			}
 		}
 	}
 }
 
-// publish marshals msg once and hands the bytes to broadcast. JSON has no NaN or
-// Inf, so a frame holding one fails here and is skipped rather than sent.
-func (s *Server) publish(broadcast func([]byte), msg any) {
+// encode marshals a message. JSON has no NaN or Inf, so a frame holding one fails
+// here and is skipped rather than sent.
+func (s *Server) encode(msg any) ([]byte, bool) {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		s.cfg.Log.Error("message not sent: encoding failed", "err", err)
-		return
+		return nil, false
 	}
-	broadcast(data)
+	return data, true
 }
 
 // BeginShutdown tells every WebSocket handler to close its client with 1001 and

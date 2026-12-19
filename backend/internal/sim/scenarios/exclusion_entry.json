@@ -1,0 +1,22 @@
+{
+  "notes": [
+    "Flies west into the exclusion square (SPEC 3.5, E0..E3), turns north inside it and leaves over its north edge.",
+    "Distances to the crossed edge are odd metres: 91 - 2n inbound, -49 + 2m outbound with m = n - 70, so no tick lands on a threshold."
+  ],
+  "speed_mps": 10,
+  "noise_m": 0,
+  "loop": false,
+  "waypoints": [
+    {"lat": 9.077858333, "lon": 7.401267978, "alt_m": 50},
+    {"lat": 9.077858333, "lon": 7.399965635, "alt_m": 50},
+    {"lat": 9.079647981, "lon": 7.399974743, "alt_m": 50}
+  ],
+  "run_ms": 28000,
+  "expect": [
+    {"at_ms": 600, "from": "UNKNOWN", "to": "INSIDE", "reasons": []},
+    {"at_ms": 5400, "from": "INSIDE", "to": "WARNING", "reasons": []},
+    {"at_ms": 9400, "from": "WARNING", "to": "BREACH", "reasons": [ "INSIDE_EXCLUSION" ]},
+    {"at_ms": 21000, "from": "BREACH", "to": "WARNING", "reasons": []},
+    {"at_ms": 24200, "from": "WARNING", "to": "INSIDE", "reasons": []}
+  ]
+}

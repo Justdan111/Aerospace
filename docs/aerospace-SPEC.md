@@ -186,6 +186,9 @@ Step(valid, clearance):
                            any tick with c < hyst resets the counter; then →
                            (c ≥ warn+hyst ? INSIDE : WARNING)
 ```
+BREACH → INSIDE directly **is allowed**, but only when it has earned it: the last `clear_ticks`
+clearances were all ≥ `hyst` and the current one is ≥ `warn + hyst` (50 m). Example: a drone
+leaves a small exclusion zone at speed and is 50+ m clear by the 5th tick.
 Fast to alarm (one tick), slow to clear (5 ticks = 1 s at 5 Hz, and 10 m of margin).
 An **alert is emitted only when the state changes**, never per tick.
 
@@ -239,7 +242,7 @@ Messages are < 4 KB. Server read limit 4 KB; larger → close 1009.
 | type | fields | rate |
 |---|---|---|
 | `hello` | `instance_id`, `server_time`, `tick_hz`, `fence` (full config, lat/lon; **`null` in Phase 1**, required from Phase 2), `latest_alert_seq` (0 until alerts exist), `state` | once, first |
-| `telemetry` | `drone_id`, `lat`,`lon`,`rel_alt_m`,`vn_mps`,`ve_mps`,`vd_mps`,`heading_deg` (null if unknown), `fix`,`sats`,`state`,`reasons`,`clearance_m`,`t_boot_ms`,`seq_tel` | up to 5 Hz, **latest-wins** |
+| `telemetry` | `drone_id`, `lat`,`lon`,`rel_alt_m`,`vn_mps`,`ve_mps`,`vd_mps`,`heading_deg` (null if unknown), `fix`,`sats`,`state`,`reasons`,`clearance_m` (**null** whenever state is UNKNOWN or there is no fence: 0 means "on the boundary"),`t_boot_ms`,`seq_tel` | up to 5 Hz, **latest-wins** |
 | `alert` | see §5.2 | on transition, never dropped |
 | `heartbeat` | `server_time`, `latest_alert_seq` | 1 Hz |
 | `error` | `code`, `message` | rare |
@@ -254,8 +257,10 @@ Messages are < 4 KB. Server read limit 4 KB; larger → close 1009.
 on its own clock.
 
 Close codes: 1000 normal; 1001 server restarting; 1008 policy (rate limit/bad message flood);
-1009 too big; 1011 internal; **4001 slow consumer** (alert queue overflowed) — the app reconnects and
-resumes.
+1009 too big; 1011 internal; **4001 slow consumer** (alert queue overflowed; sent *best effort*). If a write
+times out, the library has already closed the socket, so the client sees **1006** (abnormal, no close
+frame) instead. **The app treats 1001, 1006, 1011 and 4001 identically: reconnect with backoff and
+resume.** Only 1008/1009 get logged as "our bug or abuse".
 
 ---
 ## 7. Resume, restarts and `instance_id`
@@ -278,8 +283,10 @@ resumes.
   marshal).
 - Per client: **one latest-wins telemetry slot** (overwritten if the writer is behind) and **one
   bounded alert queue** (capacity 64). Writer goroutine drains alerts first, then telemetry.
-- Writes use `context.WithTimeout(…, 5s)`. A write that times out, or an alert queue that fills,
-  closes that client with **4001**. The producer must never block on a client (test with a client
+- Writes use `context.WithTimeout(…, 5s)`. An alert queue that fills closes that client with
+  **4001** (best effort); a write that times out drops the connection (client sees 1006). On a real
+  network the 5 s only starts once the kernel socket buffers are full, so a stuck client takes
+  *longer* than 5 s to drop. Phase 4 measures how long; don't claim "5 s" anywhere until then. The producer must never block on a client (test with a client
   that never reads).
 - Limit: 50 concurrent connections (config) → 503 beyond that; per-client inbound limit 10
   messages/s → close 1008 beyond.
