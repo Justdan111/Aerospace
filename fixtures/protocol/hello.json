@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "hello",
+  "instance_id": "TESTINSTANCE",
+  "server_time": "2026-12-19T15:04:05.123Z",
+  "tick_hz": 5,
+  "fence": null,
+  "latest_alert_seq": 0,
+  "state": "UNKNOWN"
+}
