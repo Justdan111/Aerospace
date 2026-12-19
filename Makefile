@@ -1,4 +1,4 @@
-.PHONY: run serve test race vet fmt check
+.PHONY: run serve test race vet fmt check check-app
 
 run:
 	cd backend && go run ./cmd/server
@@ -22,3 +22,6 @@ fmt:
 	@cd backend && files=$$(gofmt -l .) && if [ -n "$$files" ]; then echo "needs gofmt: $$files"; exit 1; fi
 
 check: fmt vet race
+
+check-app:
+	cd mobile && npx tsc --noEmit && npx expo lint && npx jest
