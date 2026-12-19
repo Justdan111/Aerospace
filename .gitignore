@@ -1,0 +1,13 @@
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Go build output
+/backend/bin/
+*.test
+*.out
+
+# Secrets
+.env
+.env.*
