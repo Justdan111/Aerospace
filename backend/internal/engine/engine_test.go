@@ -71,10 +71,13 @@ var bootMs uint32
 
 func insideFrame() telemetry.Frame { // SPEC §3.5 "deep inside lower leg"
 	bootMs += 200
-	return telemetry.Frame{TBootMs: bootMs, Lat: 9.076950, Lon: 7.402243, RelAltM: 50, Fix: 3, Sats: 14}
+	return telemetry.Frame{TBootMs: bootMs, Lat: 9.076950, Lon: 7.402243, RelAltM: 50, VEast: 10, Fix: 3, Sats: 14}
 }
 
+const outsideStepMs = 20_000
+
 func outsideFrame() telemetry.Frame { // SPEC §3.5 "55 m outside east edge"
+	bootMs += outsideStepMs - 200 // time to fly the 250 m from an inside frame
 	f := insideFrame()
 	f.Lat, f.Lon = 9.077399, 7.404565
 	return f
@@ -105,7 +108,7 @@ func TestOneAlertPerTransitionNotPerTick(t *testing.T) {
 		a := rec.Alerts()[1]
 		if a.Seq != 2 || a.ClearanceM == nil || math.Abs(*a.ClearanceM+55.01) > 0.2 ||
 			!slices.Equal(a.Reasons, []fence.Reason{fence.OutsideInclusion}) ||
-			a.Lat != last.Lat || a.Lon != last.Lon || a.RelAltM != 50 || a.TBootMs != last.TBootMs-9*200 {
+			a.Lat != last.Lat || a.Lon != last.Lon || a.RelAltM != 50 || a.TBootMs != last.TBootMs-9*outsideStepMs {
 			t.Errorf("breach alert = %+v", a)
 		}
 		if len(rec.Updates()) != 20 || rec.Updates()[19].Seq != 20 || rec.Updates()[19].State != fence.Breach {
@@ -125,9 +128,9 @@ func TestOneAlertPerTransitionNotPerTick(t *testing.T) {
 // SPEC §6: clearance is null whenever the state is UNKNOWN.
 func TestNoClearanceWhileUnknown(t *testing.T) {
 	inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {
-		noFix := outsideFrame()
-		noFix.Fix = 2
-		for _, f := range []telemetry.Frame{outsideFrame(), outsideFrame(), outsideFrame(), noFix, outsideFrame()} {
+		for _, fix := range []int{3, 3, 3, 2, 3} {
+			f := outsideFrame()
+			f.Fix = fix
 			send(f)
 		}
 		for i, u := range rec.Updates() {

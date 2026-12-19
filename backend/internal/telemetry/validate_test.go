@@ -36,6 +36,8 @@ func TestValidate(t *testing.T) {
 		{"fix 0", func(f *Frame) { f.Fix = 0 }, ErrNoFix},
 		{"fix 4", func(f *Frame) { f.Fix = 4 }, nil},
 
+		{"fix 266 does not exist", func(f *Frame) { f.Fix = 266 }, ErrNoFix},
+
 		{"alt -500", func(f *Frame) { f.RelAltM = -500 }, nil},
 		{"alt below -500", func(f *Frame) { f.RelAltM = -500.001 }, ErrAltitude},
 		{"alt 20000", func(f *Frame) { f.RelAltM = 20000 }, nil},

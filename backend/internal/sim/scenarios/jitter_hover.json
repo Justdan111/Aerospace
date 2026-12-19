@@ -1,15 +1,38 @@
 {
   "notes": [
-    "SPEC 5.1 boundary hover: 3 ticks well inside, then 16 ticks of GPS jitter around the east edge, then holding still.",
-    "The positions are scripted one per tick. The vehicle is hovering, so it reports no velocity and no heading."
+    "SPEC 5.1 boundary hover: a slow approach from 47 m inside, then 16 ticks of GPS jitter around the east edge, then holding still.",
+    "The positions are scripted one per tick. The vehicle creeps and hovers, so it reports no velocity and no heading.",
+    "The approach is in steps of 2 m, because the engine does not believe a vehicle that jumps."
   ],
   "speed_mps": 0,
   "noise_m": 0,
   "loop": false,
   "positions": [
-    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
-    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
-    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403635957, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403635957, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403635957, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403654172, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403672387, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403690601, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403708816, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.40372703, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403745245, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.40376346, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403781674, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403799889, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403818103, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403836318, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403854532, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403872747, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403890962, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403909176, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403927391, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403945605, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.40396382, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403982034, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404000249, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404018464, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404036678, "alt_m": 50},
     {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50},
     {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
     {"lat": 9.07739932, "lon": 7.404054893, "alt_m": 50},
@@ -27,10 +50,10 @@
     {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
     {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50}
   ],
-  "run_ms": 10000,
+  "run_ms": 15000,
   "expect": [
     {"at_ms": 600, "from": "UNKNOWN", "to": "INSIDE", "reasons": []},
-    {"at_ms": 800, "from": "INSIDE", "to": "WARNING", "reasons": []},
-    {"at_ms": 1000, "from": "WARNING", "to": "BREACH", "reasons": [ "OUTSIDE_INCLUSION" ]}
+    {"at_ms": 1400, "from": "INSIDE", "to": "WARNING", "reasons": []},
+    {"at_ms": 5400, "from": "WARNING", "to": "BREACH", "reasons": ["OUTSIDE_INCLUSION"]}
   ]
 }
