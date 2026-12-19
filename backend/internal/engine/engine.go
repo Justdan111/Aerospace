@@ -31,6 +31,8 @@ type Alert struct {
 	// vehicle was last known to be.
 	Lat, Lon, RelAltM float64
 	TBootMs           uint32 // of the last frame received
+
+	At time.Time // when the state changed, on the server's clock
 }
 
 // Verdict is the engine's opinion at one moment.
@@ -109,7 +111,7 @@ func (e *Engine) step(trusted bool, r fence.Result) Verdict {
 		e.sink.Alert(Alert{
 			Seq: e.alerts, From: change.From, To: change.To, Verdict: v,
 			Lat: e.lastGood.Lat, Lon: e.lastGood.Lon, RelAltM: e.lastGood.RelAltM,
-			TBootMs: e.lastBootMs,
+			TBootMs: e.lastBootMs, At: time.Now(),
 		})
 	}
 	return v

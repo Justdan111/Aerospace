@@ -13,5 +13,6 @@
   "lon": 7.4041,
   "rel_alt_m": 50,
   "t_boot_ms": 201500,
+  "server_time": "2026-12-19T15:04:05.123Z",
   "gap": true
 }

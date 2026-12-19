@@ -64,6 +64,8 @@ export type Alert = {
   lon: number;
   rel_alt_m: number;
   t_boot_ms: number;
+  /** When it happened, on the server's clock. For showing only: never compare it with the phone's. */
+  server_time: string;
   /** true when alerts before this one are lost for good. */
   gap: boolean;
 };

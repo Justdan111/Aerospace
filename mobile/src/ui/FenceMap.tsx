@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polygon, Polyline } from 'react-native-maps';
 
 import { useDisplay, useTelemetry } from '../monitor/hooks';
@@ -27,6 +27,9 @@ export function FenceMap({ fence }: { fence: Fence }) {
     <MapView
       style={StyleSheet.absoluteFill}
       initialRegion={regionOf(fence)}
+      // Real streets and places are toned down, so that nobody takes this for a real zone.
+      mapType={Platform.OS === 'ios' ? 'mutedStandard' : 'standard'}
+      showsPointsOfInterests={false}
       // North stays up, so that the arrow's angle on screen is the real heading.
       rotateEnabled={false}
       pitchEnabled={false}>

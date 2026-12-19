@@ -111,6 +111,10 @@ func TestOneAlertPerTransitionNotPerTick(t *testing.T) {
 		if len(rec.Updates()) != 20 || rec.Updates()[19].Seq != 20 || rec.Updates()[19].State != fence.Breach {
 			t.Errorf("%d updates, last %+v", len(rec.Updates()), rec.Updates()[len(rec.Updates())-1])
 		}
+		// Frame 11 broke the fence, and At is that moment. No fake time has passed.
+		if !a.At.Equal(rec.start) {
+			t.Errorf("At = %v, want %v", a.At, rec.start)
+		}
 		// The alert for a tick goes out before the telemetry of that tick.
 		if !slices.Equal(rec.Order()[:4], []string{"telemetry", "telemetry", "alert", "telemetry"}) {
 			t.Errorf("order = %v", rec.Order()[:4])
@@ -174,6 +178,9 @@ func TestWatchdogFiresOnceAfterOneAndAHalfSeconds(t *testing.T) {
 		synctest.Sleep(time.Millisecond)
 		if len(rec.Alerts()) != 2 || rec.Alerts()[1].To != fence.Unknown {
 			t.Fatalf("after 1.5 s: alerts %v, want INSIDE → UNKNOWN", transitions(rec.Alerts()))
+		}
+		if got := rec.Alerts()[1].At.Sub(rec.start); got != StaleAfter {
+			t.Errorf("At is %v after the last frame, want %v", got, StaleAfter)
 		}
 		synctest.Sleep(time.Minute)
 		if len(rec.Alerts()) != 2 {

@@ -2,6 +2,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { alertsMissed, bannerAlert } from '../monitor/createMonitor';
+import { formatServerTime } from '../monitor/format';
 import { useAlerts, useSession } from '../monitor/hooks';
 import { monitor } from '../monitor/instance';
 import { Button } from './Button';
@@ -22,6 +23,10 @@ export function MonitorScreen() {
         ) : (
           <Text style={styles.waiting}>The map appears when the server has sent the fence.</Text>
         )}
+        {/* Always there and not closable: the fence lies over real streets. */}
+        <View style={styles.badge} pointerEvents="none">
+          <Text style={styles.badgeText}>SIMULATED DATA · fictional fence</Text>
+        </View>
         <AlertBanner />
       </View>
       <Hud />
@@ -40,7 +45,7 @@ function AlertBanner() {
         {look.icon} {describe(item.alert.to, item.alert.reasons)}
       </Text>
       <Text style={styles.bannerText}>
-        Alert {item.alert.seq}, received {item.receivedAt.toLocaleTimeString()}
+        Alert {item.alert.seq}, {formatServerTime(item.alert.server_time)}
         {item.origin === 'missed' && `, happened while disconnected (${missed} missed in total)`}
       </Text>
       <Button title="Acknowledge" onPress={() => monitor.acknowledgeAll()} />
@@ -51,6 +56,16 @@ function AlertBanner() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' },
   map: { flex: 1, backgroundColor: '#e5e7eb', justifyContent: 'center' },
+  badge: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+  },
+  badgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   waiting: { textAlign: 'center', padding: 32, fontSize: 16, color: '#374151' },
   banner: {
     position: 'absolute',

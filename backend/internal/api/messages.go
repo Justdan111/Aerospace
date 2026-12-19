@@ -80,18 +80,20 @@ type alertMsg struct {
 	From    fence.State `json:"from"`
 	To      fence.State `json:"to"`
 	verdict
-	Lat     float64 `json:"lat"`
-	Lon     float64 `json:"lon"`
-	RelAltM float64 `json:"rel_alt_m"`
-	TBootMs uint32  `json:"t_boot_ms"`
-	Gap     bool    `json:"gap,omitempty"` // alerts before this one are lost (SPEC §7)
+	Lat        float64   `json:"lat"`
+	Lon        float64   `json:"lon"`
+	RelAltM    float64   `json:"rel_alt_m"`
+	TBootMs    uint32    `json:"t_boot_ms"`
+	ServerTime time.Time `json:"server_time"`   // of the change; clients only show it
+	Gap        bool      `json:"gap,omitempty"` // alerts before this one are lost (SPEC §7)
 }
 
 func newAlert(droneID string, a engine.Alert, gap bool) alertMsg {
 	return alertMsg{
 		V: protocolVersion, Type: "alert", Seq: a.Seq, DroneID: droneID,
 		From: a.From, To: a.To, verdict: newVerdict(a.Verdict),
-		Lat: a.Lat, Lon: a.Lon, RelAltM: a.RelAltM, TBootMs: a.TBootMs, Gap: gap,
+		Lat: a.Lat, Lon: a.Lon, RelAltM: a.RelAltM, TBootMs: a.TBootMs,
+		ServerTime: wireTime(a.At), Gap: gap,
 	}
 }
 
