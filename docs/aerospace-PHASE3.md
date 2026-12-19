@@ -28,7 +28,7 @@ marker, a trail, a HUD, and a banner/haptic on breach. Killing the server wifi/a
 
 ### ConnectionManager (`src/connection`, plain TS, no React)
 - [ ] State machine: `idle → connecting → live → stale → reconnecting → offline`.
-- [ ] App-level `ping` every 5 s; mark **stale** if no message of any kind for 12 s (RN's `WebSocket` exposes no pong events, so protocol ping is invisible — hence app-level).
+- [ ] App-level `ping` every 5 s; timeouts per SPEC §4 (3 s no telemetry → NO DATA, 15 s silence → replace socket, 10 s no hello → back off) (RN's `WebSocket` exposes no pong events, so protocol ping is invisible — hence app-level).
 - [ ] Close codes 1001/1006/1011/4001 all mean "reconnect and resume" (SPEC §6); a 4001 may never arrive, because a write timeout shows up as 1006.
 - [ ] Reconnect with exponential backoff + full jitter, cap ~15 s, reset on a successful `hello`. Unit-test the backoff with fake timers.
 - [ ] After `hello`: send `resume {instance_id, last_alert_seq}`; handle instance change.

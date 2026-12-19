@@ -15,6 +15,7 @@ A public `wss://…onrender.com/ws` the app connects to from anywhere, a README 
 - [ ] Free web service from the repo (Docker). Env vars: `SIM_TOKEN` (random, only in Render's dashboard), `MAX_CLIENTS`, `ORIGIN_PATTERNS` as needed. No secrets in the repo.
 - [ ] Verify `wss://` works from a laptop client and the phone on cellular.
 - [ ] **Measure the idle behaviour** (don't assume): (a) leave the app connected with the 5 s `ping` for 20+ min, confirm no spin-down; (b) close the app, wait > 15 min, confirm the cold start (~1 min) and that the app shows `connecting`/`reconnecting` rather than an error; (c) test whether a protocol-level ping frame alone keeps it awake (write down the result either way).
+- [ ] Cold start vs the 10 s hello timeout: during the ~1 min wake-up the app should keep retrying with backoff and show "server waking up / reconnecting", never an error screen. Record what you see.
 - [ ] Confirm restart behaviour: redeploy while connected → app reconnects, sees new `instance_id`, shows "server restarted".
 - [ ] Check logs for the first-request-after-spin-up path (no panics, no leaks).
 
