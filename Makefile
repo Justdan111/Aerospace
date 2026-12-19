@@ -1,7 +1,12 @@
-.PHONY: run test race vet fmt check
+.PHONY: run serve test race vet fmt check
 
 run:
 	cd backend && go run ./cmd/server
+
+# Like run, but always from the same file, so that the macOS firewall asks about
+# incoming connections once and not every time. Use this for testing with a phone.
+serve:
+	cd backend && go build -o bin/server ./cmd/server && ./bin/server
 
 test:
 	cd backend && go test -count=1 ./...
