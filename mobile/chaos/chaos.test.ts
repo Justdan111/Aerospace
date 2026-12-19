@@ -53,12 +53,16 @@ async function stopServer(signal: NodeJS.Signals) {
 }
 
 /** Four changes of state follow within a second. */
-const fly = () =>
-  fetch(`http://127.0.0.1:${PORT}/v1/sim/scenario`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${TOKEN}` },
-    body: '{"name":"jitter_hover"}',
-  });
+async function fly() {
+  const post = () =>
+    fetch(`http://127.0.0.1:${PORT}/v1/sim/scenario`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      body: '{"name":"jitter_hover"}',
+    });
+  // The server takes one request a second and answers 429 to the rest.
+  await until('the scenario starts', () => post().then((r) => r.ok));
+}
 
 const isVehicleState = (display: string) => (VEHICLE_STATES as readonly string[]).includes(display);
 const isLive = () => isVehicleState(monitor.display());
@@ -110,22 +114,22 @@ test('the connection is cut 8 times while alerts are on their way: none is lost 
     await until('the app notices', () => !isLive());
     await until('the app is live again', isLive);
     await expectComplete();
-    await wait(200); // the scenario endpoint takes one request a second
   }
   expect(monitor.session.get().restarted).toBe(false);
-  expect(monitor.alerts.get().length).toBeGreaterThan(20);
+  expect(monitor.alerts.get().length).toBeGreaterThanOrEqual(8); // each flight gives at least one
 }, 120_000);
 
 test.each<NodeJS.Signals>(['SIGKILL', 'SIGTERM', 'SIGKILL', 'SIGTERM'])('the server goes away in mid-alert with %s and comes back', async (signal) => {
   const before = monitor.session.get().instanceId;
+  const known = new Set(monitor.alerts.get().map((i) => i.instanceId)).add(before!);
   monitor.dismissRestarted();
-  await wait(1_000);
+  const earlier = listed(before!).length;
   await fly();
-  await until('a breach arrives', () => monitor.display() === 'BREACH');
-  const seen = listed(before!).length;
+  await until('the first alerts of this flight arrive', () => listed(before!).length >= earlier + 2);
 
   await stopServer(signal);
   await until('the app notices', () => !isLive(), 500);
+  const seen = listed(before!).length;
   for (let i = 0; i < 100; i++) {
     expect(isVehicleState(monitor.display())).toBe(false); // for a whole second
     await wait(10);
@@ -135,9 +139,10 @@ test.each<NodeJS.Signals>(['SIGKILL', 'SIGTERM', 'SIGKILL', 'SIGTERM'])('the ser
   await until('the app is live again', isLive);
   expect(monitor.session.get()).toMatchObject({ restarted: true });
   expect(monitor.session.get().instanceId).not.toBe(before);
-  await wait(1_000);
   await fly();
-  await until('a breach from the new server arrives', () => monitor.display() === 'BREACH');
+  await until('a breach from the new server arrives', () =>
+    monitor.alerts.get().some((i) => !known.has(i.instanceId) && i.alert.to === 'BREACH'),
+  );
   await expectComplete();
   expect(listed(before!)).toHaveLength(seen); // the old alerts are still there, once
 }, 60_000);

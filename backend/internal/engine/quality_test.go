@@ -147,6 +147,25 @@ func TestImpossibleJumpIsUnknown(t *testing.T) {
 	})
 }
 
+// If the vehicle really is at the new place, it has to be believed soon. Otherwise one
+// long gap would leave the state UNKNOWN for as long as the vehicle hovers.
+func TestJumpThatStaysIsBelievedAfterThreeMoreFrames(t *testing.T) {
+	inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {
+		settle(t, rec, send)
+		for i := range 4 {
+			if got := lastState(rec); i > 0 && got != fence.Unknown {
+				t.Fatalf("after %d frames at the new place: %v, want UNKNOWN", i, got)
+			}
+			there := insideFrame()
+			there.Lat += 0.01 // 1.1 km away, far outside the fence
+			send(there)
+		}
+		if got := lastState(rec); got != fence.Breach {
+			t.Errorf("after four frames at the new place: %v, want BREACH", got)
+		}
+	})
+}
+
 // The dangerous direction: a vehicle in BREACH may not become INSIDE by teleporting.
 func TestJumpBackInsideDoesNotClearABreach(t *testing.T) {
 	inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {

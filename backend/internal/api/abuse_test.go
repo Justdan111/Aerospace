@@ -16,11 +16,14 @@ import (
 	"github.com/coder/websocket"
 )
 
-// closeCode reads until the connection ends and returns the code it ended with.
+// closeCode reads until the connection ends and returns the code it ended with, or -1
+// if it has not ended after a minute.
 func closeCode(t *testing.T, c *websocket.Conn) websocket.StatusCode {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	for {
-		if _, _, err := c.Read(t.Context()); err != nil {
+		if _, _, err := c.Read(ctx); err != nil {
 			return websocket.CloseStatus(err)
 		}
 	}
