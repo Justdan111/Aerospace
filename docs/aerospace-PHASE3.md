@@ -12,6 +12,10 @@ Phone connected to your local server (same Wi-Fi, `ws://<laptop-ip>:8080/ws`) sh
 marker, a trail, a HUD, and a banner/haptic on breach. Killing the server wifi/app backgrounding recovers cleanly.
 
 ## Checklist
+### Backend leftovers (do first, about 30 min)
+- [ ] Change horizontal clearance to the per-polygon formula in SPEC §3.2 (overlapping exclusions allowed). Prove nothing else moved: all §3.4/§3.5 vectors and §5.1 sequences still pass unchanged, plus a grid comparison of the old and new formulas on the demo fence (0 differences). Add an overlapping-exclusions test and the "first containing exclusion only" mutation.
+- [ ] `GET /v1/fence` and `GET /v1/state` (SPEC §9), with tests. They're useful for curl debugging while you build the app.
+
 ### Setup
 - [ ] `npx create-expo-app@latest mobile --template` (default TypeScript, Expo Router); Node 22.13+/24.3+/26+ (not odd versions). Strict TS.
 - [ ] `npx expo install react-native-maps expo-haptics @react-native-community/netinfo @react-native-async-storage/async-storage expo-keep-awake`.
