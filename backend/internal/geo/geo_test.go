@@ -7,9 +7,8 @@ import (
 
 // SPEC §3.4, in local metres.
 var (
-	lShape    = []Point{{0, 0}, {600, 0}, {600, 250}, {300, 250}, {300, 450}, {0, 450}}
-	square    = []Point{{100, 100}, {200, 100}, {200, 200}, {100, 200}}
-	exclusion = [][]Point{square}
+	lShape = []Point{{0, 0}, {600, 0}, {600, 250}, {300, 250}, {300, 450}, {0, 450}}
+	square = []Point{{100, 100}, {200, 100}, {200, 200}, {100, 200}}
 )
 
 // SPEC §3.5: the demo fence, as lat/lon.
@@ -163,26 +162,25 @@ func TestRayAgreesWithWindingOnAGrid(t *testing.T) {
 
 func TestSignedDistance(t *testing.T) {
 	tests := []struct {
-		name              string
-		p                 Point
-		want              float64
-		outside, excluded bool
+		name string
+		p    Point
+		poly []Point
+		want float64
 	}{
-		{"deep inside lower leg", Point{400, 50}, 50, false, false},
-		{"in the notch", Point{450, 350}, -100, true, false},
-		{"centre of the exclusion", Point{150, 150}, -50, false, true},
-		{"nearest edge belongs to the exclusion", Point{230, 150}, 30, false, false},
-		{"inside the exclusion near its edge", Point{195, 150}, -5, false, true},
-		{"on the inclusion boundary", Point{300, 350}, 0, false, false},
-		{"on the exclusion boundary", Point{200, 150}, 0, false, false},
-		{"within eps of the boundary, outside", Point{600.0000005, 100}, 0, false, false},
-		{"just beyond eps, outside", Point{600.00001, 100}, -0.00001, true, false},
+		{"inside is positive", Point{400, 50}, lShape, 50},
+		{"outside is negative", Point{450, 350}, lShape, -100},
+		{"centre of the square", Point{150, 150}, square, 50},
+		{"outside the square", Point{230, 150}, square, -30},
+		{"outside, nearest to a corner", Point{203, 204}, square, -5},
+		{"on an edge", Point{300, 350}, lShape, 0},
+		{"on a vertex", Point{300, 250}, lShape, 0},
+		{"within eps, outside", Point{600.0000005, 100}, lShape, 0},
+		{"just beyond eps, outside", Point{600.00001, 100}, lShape, -0.00001},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d, outside, excluded := SignedDistance(tt.p, lShape, exclusion)
-			if math.Abs(d-tt.want) > 1e-9 || outside != tt.outside || excluded != tt.excluded {
-				t.Errorf("got %v outside=%v excluded=%v, want %v %v %v", d, outside, excluded, tt.want, tt.outside, tt.excluded)
+			if got := SignedDistance(tt.p, tt.poly); math.Abs(got-tt.want) > 1e-9 {
+				t.Errorf("SignedDistance = %v, want %v", got, tt.want)
 			}
 		})
 	}

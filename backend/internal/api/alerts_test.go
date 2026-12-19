@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -266,6 +267,59 @@ func TestGetAlerts(t *testing.T) {
 			if status, _, _ := get(bad); status != 400 {
 				t.Errorf("%s: %d, want 400", bad, status)
 			}
+		}
+	})
+}
+
+func getJSON(t *testing.T, r *rig, path string) map[string]any {
+	t.Helper()
+	resp, err := r.http.Client().Get(r.http.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+		t.Fatalf("GET %s: %d %s", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestGetFenceIsTheOneInHello(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, 10, memory)
+		hello := next(t, r.dial(t))
+		if got := getJSON(t, r, "/v1/fence"); !reflect.DeepEqual(got, hello["fence"]) {
+			t.Errorf("/v1/fence = %v\nhello has  %v", got, hello["fence"])
+		}
+	})
+}
+
+func TestGetState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, 10, memory)
+		got := getJSON(t, r, "/v1/state")
+		if got["state"] != "UNKNOWN" || got["telemetry"] != nil || got["telemetry_age_ms"] != nil || got["instance_id"] != "TESTINSTANCE" {
+			t.Errorf("before any telemetry: %v", got)
+		}
+		for range 3 {
+			r.frames <- goldenFrame()
+		}
+		synctest.Sleep(700 * time.Millisecond)
+		got = getJSON(t, r, "/v1/state")
+		tel, _ := got["telemetry"].(map[string]any)
+		if got["state"] != "BREACH" || got["latest_alert_seq"] != float64(1) || got["telemetry_age_ms"] != float64(700) ||
+			tel["seq_tel"] != float64(3) || tel["state"] != "BREACH" {
+			t.Errorf("after three frames: %v", got)
+		}
+		// Silence: the last telemetry is still there, but the state must not pretend.
+		synctest.Sleep(time.Second)
+		got = getJSON(t, r, "/v1/state")
+		if got["state"] != "UNKNOWN" || got["telemetry_age_ms"] != float64(1700) {
+			t.Errorf("after 1.7 s of silence: state %v age %v, want UNKNOWN and 1700", got["state"], got["telemetry_age_ms"])
 		}
 	})
 }

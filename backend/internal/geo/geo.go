@@ -85,27 +85,18 @@ func RayInside(p Point, poly []Point) bool {
 	return inside
 }
 
-// SignedDistance is the horizontal clearance of SPEC §3.2: the distance in metres
-// to the nearest edge of any polygon, positive where flight is allowed and
-// negative where it is not. Within Eps of an edge it is exactly 0.
-//
-// outside and excluded say which rule is broken; both are false at 0.
-func SignedDistance(p Point, inclusion []Point, exclusions [][]Point) (d float64, outside, excluded bool) {
-	d = EdgeDist(p, inclusion)
-	for _, ex := range exclusions {
-		d = min(d, EdgeDist(p, ex))
+// SignedDistance is the distance in metres from p to the boundary of poly: positive
+// inside, negative outside, and exactly 0 within Eps of the boundary.
+func SignedDistance(p Point, poly []Point) float64 {
+	d := EdgeDist(p, poly)
+	switch {
+	case d <= Eps:
+		return 0
+	case RayInside(p, poly):
+		return d
+	default:
+		return -d
 	}
-	if d <= Eps {
-		return 0, false, false
-	}
-	outside = !RayInside(p, inclusion)
-	for _, ex := range exclusions {
-		excluded = excluded || RayInside(p, ex)
-	}
-	if outside || excluded {
-		d = -d
-	}
-	return d, outside, excluded
 }
 
 // SegmentsTouch reports whether segments a-b and c-d cross, or come within Eps of

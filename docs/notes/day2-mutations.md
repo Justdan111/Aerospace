@@ -29,6 +29,7 @@ run against it. 24 bugs: 23 caught, 1 not caught because it is not a bug (1b, ex
 | 19 | Exclusion checked by one vertex only | no | caught | config validation |
 | 20 | Any token accepted | no | caught | scenario endpoint table |
 | 21 | No rate limit on the scenario endpoint | no | caught | rate limit test |
+| 22 | Only the first exclusion that contains the point (added on day 3) | yes | caught | overlapping exclusions |
 
 ## Why 1b cannot be caught
 The rule must give the point where two edges meet to exactly one of them. `>` on both ends gives each

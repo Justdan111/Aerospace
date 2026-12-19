@@ -135,6 +135,100 @@ func TestEvalReportsEveryReason(t *testing.T) {
 	}
 }
 
+// oldHorizontal is the formula SPEC §3.2 had before: the distance to the nearest
+// edge of any polygon, signed by the region the point is in. It is kept only to
+// show that the per-polygon formula gives the same numbers wherever both are right.
+func oldHorizontal(p geo.Point, inclusion []geo.Point, exclusions [][]geo.Point) float64 {
+	d := geo.EdgeDist(p, inclusion)
+	allowed := geo.RayInside(p, inclusion)
+	for _, ex := range exclusions {
+		d = min(d, geo.EdgeDist(p, ex))
+		allowed = allowed && !geo.RayInside(p, ex)
+	}
+	switch {
+	case d <= geo.Eps:
+		return 0
+	case allowed:
+		return d
+	default:
+		return -d
+	}
+}
+
+func TestNewFormulaMatchesTheOldOneOnTheDemoFence(t *testing.T) {
+	f, err := Demo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	points, inside, different := 0, 0, 0
+	for x := -450.0; x <= 450; x += 1.5 {
+		for y := -375.0; y <= 375; y += 1.5 {
+			p := geo.Point{X: x, Y: y}
+			got, _, _ := f.horizontal(p)
+			want := oldHorizontal(p, f.inclusion, f.exclusions)
+			points++
+			if want > 0 {
+				inside++
+			}
+			if got != want { // exactly equal, not just close
+				different++
+				t.Errorf("(%v, %v): new %v, old %v", x, y, got, want)
+			}
+		}
+	}
+	t.Logf("%d differences over %d points (%d of them allowed positions)", different, points, inside)
+}
+
+// SPEC §3.2: zones A (100..200, 100..200) and B (150..300, 50..240) overlap.
+func TestOverlappingExclusions(t *testing.T) {
+	zoneA := []geo.Point{{X: 100, Y: 100}, {X: 200, Y: 100}, {X: 200, Y: 200}, {X: 100, Y: 200}}
+	zoneB := []geo.Point{{X: 150, Y: 50}, {X: 300, Y: 50}, {X: 300, Y: 240}, {X: 150, Y: 240}}
+	field := []geo.Point{{X: 0, Y: 0}, {X: 600, Y: 0}, {X: 600, Y: 450}, {X: 0, Y: 450}}
+	tests := []struct {
+		name      string
+		x, y      float64
+		clearance float64
+		reasons   []Reason
+	}{
+		{"on A's edge, 50 m inside B (the seam)", 200, 150, -50, excluded},
+		{"on B's edge, 50 m inside A", 150, 150, -50, excluded},
+		{"in both, deeper in B", 190, 150, -40, excluded},
+		{"in both, deeper in A", 160, 150, -40, excluded},
+		{"only in A", 110, 150, -10, excluded},
+		{"only in B", 280, 150, -20, excluded},
+		{"on A's edge, outside B", 100, 150, 0, none},
+		{"where the two outlines cross", 200, 200, -40, excluded},
+		{"outside both", 320, 150, 20, none},
+	}
+	for _, zones := range [][][]geo.Point{{zoneA, zoneB}, {zoneB, zoneA}} { // the order must not matter
+		f := &Fence{cfg: Config{AltMaxM: 120}, inclusion: field, exclusions: zones}
+		for _, tt := range tests {
+			got := f.evalLocal(geo.Point{X: tt.x, Y: tt.y}, 50)
+			if math.Abs(got.ClearanceM-tt.clearance) > 1e-9 || !slices.Equal(got.Reasons, tt.reasons) {
+				t.Errorf("%s: got %+v, want %v %v", tt.name, got, tt.clearance, tt.reasons)
+			}
+		}
+	}
+	// And a config with overlapping zones is valid.
+	cfg := demoConfig(t)
+	cfg.Exclusion = append(cfg.Exclusion, []LatLon{{9.0778, 7.4000}, {9.0778, 7.4009}, {9.0781, 7.4009}, {9.0781, 7.4000}})
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Errorf("overlapping exclusions rejected: %v", errs)
+	}
+}
+
+// Zero must not become "minus zero", which JSON would show as -0.
+func TestClearanceOnAnExclusionEdgeIsPlainZero(t *testing.T) {
+	f := &Fence{
+		cfg:        Config{AltMaxM: 120},
+		inclusion:  []geo.Point{{X: 0, Y: 0}, {X: 600, Y: 0}, {X: 600, Y: 450}, {X: 0, Y: 450}},
+		exclusions: [][]geo.Point{{{X: 100, Y: 100}, {X: 200, Y: 100}, {X: 200, Y: 200}, {X: 100, Y: 200}}},
+	}
+	if c := f.evalLocal(geo.Point{X: 100, Y: 150}, 50).ClearanceM; c != 0 || math.Signbit(c) {
+		t.Errorf("clearance = %v, want 0", c)
+	}
+}
+
 func demoConfig(t *testing.T) Config {
 	t.Helper()
 	var cfg Config
