@@ -4,12 +4,12 @@
 against a made-up geofence. It is not certified, has not been validated against real flights, and
 must not be used to plan, authorise or monitor real aircraft operations.
 
-Status: **Phase 2 of 5.** A Go server checks every position of a simulated drone against a geofence and
-streams telemetry and alerts over WebSocket. The state is `INSIDE`, `WARNING`, `BREACH` or `UNKNOWN`, and
-an alert is sent only when it changes. A client that reconnects can ask for the alerts it missed. The
-phone app comes in Phase 3.
+Status: **Phase 3 of 5.** A Go server checks every position of a simulated drone against a geofence and
+streams telemetry and alerts over WebSocket. An Expo app shows the drone on a map, buzzes on a breach, and
+after a lost connection asks for the alerts it missed. If the link or the data is not trustworthy, the app
+says so and never shows the last state as if it were current.
 
-## Run it
+## Run the server
 Needs Go 1.21 or newer; `go.mod` makes it download and use Go 1.27.5.
 
 ```
@@ -41,11 +41,25 @@ curl -X POST localhost:8080/v1/sim/scenario -H "Authorization: Bearer $SIM_TOKEN
 curl 'localhost:8080/v1/alerts?since=0'
 ```
 
+## Run the app
+Needs Node 24 and Expo Go for SDK 58 on a phone in the same network.
+
+```
+make serve                          # terminal 1
+cd mobile && npm install && npx expo start      # terminal 2, then scan the QR code
+```
+
+The app looks for the server on the computer that runs Expo, port 8080. Another address can be set in the
+app under Settings, or with `EXPO_PUBLIC_SERVER_URL`.
+
 ## Test it
-`make check` runs gofmt, `go vet` and the tests with the race detector.
+`make check` runs gofmt, `go vet` and the Go tests with the race detector. `make check-app` runs the type check,
+lint and tests of the app. Both sides test against the same messages in `fixtures/protocol`.
 
 ## Documents
 [Project](docs/aerospace-PROJECT.md) · [Spec](docs/aerospace-SPEC.md) ·
 [Day 1 notes](docs/notes/day1.md) · [Day 1 code walkthrough](docs/notes/day1-walkthrough.md) ·
 [Day 2 notes](docs/notes/day2.md) · [Day 2 code walkthrough](docs/notes/day2-walkthrough.md) ·
-[Day 2 planted bugs](docs/notes/day2-mutations.md)
+[Day 2 planted bugs](docs/notes/day2-mutations.md) ·
+[Day 3 notes](docs/notes/day3.md) · [Day 3 code walkthrough](docs/notes/day3-walkthrough.md) ·
+[Day 3 planted bugs](docs/notes/day3-mutations.md)

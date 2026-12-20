@@ -34,3 +34,10 @@ expected value was changed. The geographic ones are within 0.005 m of the spec.
   A that lies deep inside zone B. Measured: 1 m either side is -1 m, exactly on the line is 0, so not a
   breach. It is 2 micrometres wide, and the demo fence has one zone. Validation could reject overlaps.
 - **§9 lists `/v1/fence` and `/v1/state`,** but no phase checklist does. Not built.
+
+## Settled on day 3
+- The replay batch is now in SPEC §7.
+- Overlapping zones are allowed, and the formula changed instead: every polygon gives its own signed
+  distance and the worst one wins (SPEC §3.2). The seam point now measures -50 m. Old and new formulas
+  gave exactly the same number at all 301,101 points of a 1.5 m grid over the demo fence.
+- `/v1/fence` and `/v1/state` are built.

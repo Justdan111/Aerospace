@@ -27,9 +27,13 @@ meet. Count both and you get 2, count neither and you get 0, and either can be w
 point. It shares no idea with ray casting, so the same mistake is unlikely in both. The grid is lined up
 with the vertices on purpose, so that many rays hit the awkward cases.
 
-**Signed distance.** *Why the minimum over ALL edges?* Clearance answers "how far until a rule is
-broken?". A drone inside the fence and 30 m from a no-fly square has 30 m of room, even if the outer
-fence is 200 m away. Looking only at the polygon you are in would miss the square until you were in it.
+**Signed distance, and the worst answer wins.** `SignedDistance` answers for one polygon: positive inside,
+negative outside. `fence.horizontal` then combines them. Inside the fence is good, so that number counts
+as it is. Inside a no-fly zone is bad, so its sign is turned round. The smallest number wins.
+
+*Why look at ALL polygons?* Clearance answers "how far until a rule is broken?". A drone inside the fence
+and 30 m from a no-fly square has 30 m of room, even if the outer fence is 200 m away. And if two zones
+overlap, a drone on the edge of one can still be deep inside the other, so the first answer is not enough.
 
 **Why `Eps`?** Calculations with decimals are not exact, so "on the line" can come out as
 -0.0000000001, and that must not raise a breach. Anything within a thousandth of a millimetre of an edge

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -38,8 +39,13 @@ type Config struct {
 type Server struct {
 	cfg     Config
 	started time.Time
-	latest  atomic.Pointer[situation] // written by the engine's goroutine, read by any
-	control *scenarioControl          // nil when there is no SimToken
+	fence   json.RawMessage
+
+	// Written by the engine's goroutine, read by any.
+	latest    atomic.Pointer[situation]
+	telemetry atomic.Pointer[received] // nil until the first frame
+
+	control *scenarioControl // nil when there is no SimToken
 
 	closing   chan struct{} // closed by BeginShutdown; every WebSocket handler watches it
 	closeOnce sync.Once
@@ -53,12 +59,22 @@ type situation struct {
 	state    fence.State
 }
 
+// received is the last telemetry message and when it came in.
+type received struct {
+	msg json.RawMessage
+	at  time.Time
+}
+
 var _ engine.Sink = (*Server)(nil)
 
 // New returns a server. The caller must also run cfg.Hub, Heartbeats, and an
 // engine that has the server as its Sink.
 func New(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, started: time.Now(), closing: make(chan struct{})}
+	fenceJSON, err := json.Marshal(cfg.Fence)
+	if err != nil {
+		return nil, fmt.Errorf("api: encoding the fence: %w", err)
+	}
+	s := &Server{cfg: cfg, started: time.Now(), fence: fenceJSON, closing: make(chan struct{})}
 	s.latest.Store(&situation{state: fence.Unknown})
 	if cfg.SimToken != "" {
 		if cfg.SwitchScenario == nil {
@@ -76,6 +92,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /v1/alerts", s.handleAlerts)
+	mux.HandleFunc("GET /v1/fence", func(w http.ResponseWriter, _ *http.Request) { s.writeJSON(w, s.fence) })
+	mux.HandleFunc("GET /v1/state", s.handleState)
 	if s.control != nil {
 		// Not registered at all without a token, so it looks like any other unknown
 		// path: a 404.
@@ -85,16 +103,41 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	err := json.NewEncoder(w).Encode(struct {
+	s.writeJSON(w, struct {
 		Status     string `json:"status"`
 		InstanceID string `json:"instance_id"`
 		UptimeS    int64  `json:"uptime_s"`
 		Clients    int    `json:"clients"`
 	}{"ok", s.cfg.InstanceID, int64(time.Since(s.started).Seconds()), s.cfg.Hub.Count()})
-	if err != nil {
-		s.cfg.Log.Debug("healthz write failed", "err", err)
+}
+
+// writeJSON sends v. If it fails the client has gone, and there is nobody to tell.
+func (s *Server) writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		s.cfg.Log.Debug("response not sent", "err", err)
 	}
+}
+
+// handleState returns the current state and the last telemetry.
+//
+// They are separate on purpose. If the drone goes quiet, the last telemetry still
+// carries the verdict from when it arrived, while state has moved on to UNKNOWN.
+// telemetry_age_ms shows how old that message is.
+func (s *Server) handleState(w http.ResponseWriter, _ *http.Request) {
+	now := s.latest.Load()
+	body := struct {
+		InstanceID     string          `json:"instance_id"`
+		State          fence.State     `json:"state"`
+		LatestAlertSeq uint64          `json:"latest_alert_seq"`
+		TelemetryAgeMs *int64          `json:"telemetry_age_ms"`
+		Telemetry      json.RawMessage `json:"telemetry"`
+	}{InstanceID: s.cfg.InstanceID, State: now.state, LatestAlertSeq: now.alertSeq}
+	if last := s.telemetry.Load(); last != nil {
+		age := time.Since(last.at).Milliseconds()
+		body.TelemetryAgeMs, body.Telemetry = &age, last.msg
+	}
+	s.writeJSON(w, body)
 }
 
 // handleAlerts returns the stored alerts after ?since=SEQ, or all of them.
@@ -112,21 +155,18 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	for i, m := range msgs {
 		alerts[i] = m
 	}
-	w.Header().Set("Content-Type", "application/json")
-	err := json.NewEncoder(w).Encode(struct {
+	s.writeJSON(w, struct {
 		InstanceID     string            `json:"instance_id"`
 		LatestAlertSeq uint64            `json:"latest_alert_seq"`
 		Alerts         []json.RawMessage `json:"alerts"`
 	}{s.cfg.InstanceID, latest, alerts})
-	if err != nil {
-		s.cfg.Log.Debug("alerts write failed", "err", err)
-	}
 }
 
 // Telemetry implements engine.Sink. The message is marshalled here exactly once,
 // however many clients there are.
 func (s *Server) Telemetry(u engine.Update) {
 	if data, ok := s.encode(newTelemetry(s.cfg.DroneID, u)); ok {
+		s.telemetry.Store(&received{msg: data, at: time.Now()})
 		s.cfg.Hub.BroadcastTelemetry(data)
 	}
 }

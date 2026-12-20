@@ -11,7 +11,7 @@ the simulator's scripted scenarios produce **exactly** the expected transition l
 - [ ] `Frame` projection (to/from local metres), tested against the SPEC §3.5 vertex table (round trip ≤ 0.05 m).
 - [ ] `segDist` (point to segment), `rayInside` with the half-open rule, `windingInside` as an **independent** implementation.
 - [ ] Test: ray vs winding agree on a dense grid across the L-shape + notch (0 disagreements) — and the points on vertices/edges listed in SPEC §3.4.
-- [ ] `signedDistance`: sign by inside/outside, magnitude by min distance to *all* edges (inclusion and exclusion), 0 within 1e-6 m.
+- [ ] `signedDistance(P)` per polygon (+inside, −outside, 0 within 1e-6 m); horizontal clearance = min(sd(inclusion), min over exclusions of −sd(E)) (SPEC §3.2).
 
 ### Fence (`internal/fence`, pure)
 - [ ] Config + validation (SPEC §3.1): self-intersection, vertex count 3..70, exclusion inside inclusion, 20 km bound, alt ordering. Table-test valid *and* each invalid case; assert on error *kind*, not text.

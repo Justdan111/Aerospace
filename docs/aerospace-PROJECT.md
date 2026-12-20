@@ -103,7 +103,6 @@ Day 1, even though only `SimSource` exists until Phase 6.
 geofence-monitor/
   docs/                 PROJECT.md, SPEC.md, PHASE1.md … PHASE5.md, PROMPTS.md
   fixtures/
-    scenarios/*.json    scenario scripts + expected transitions
     protocol/*.json     golden protocol messages, used by BOTH the Go and TypeScript tests
   backend/              Go module `geofencemonitor/backend`
     cmd/server/         main.go (wiring, config, graceful shutdown)
@@ -112,7 +111,7 @@ geofence-monitor/
     internal/fence/     config + validation, clearance, Tracker         (pure)
                         fence.json lives HERE (go:embed cannot reach outside the module: no ".." in patterns)
     internal/telemetry/ domain Frame, MAVLink wire model + conversions  (pure)
-    internal/sim/       kinematics + scenarios
+    internal/sim/       kinematics + scenarios (scenarios/*.json embedded here)
     internal/hub/       fan-out, conflation, alert ring buffer
     internal/api/       HTTP + WebSocket handlers, protocol messages
     Dockerfile

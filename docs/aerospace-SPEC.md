@@ -78,16 +78,21 @@ vertex implicit (do not repeat the first vertex).
 
 ### 3.2 Clearance (signed, metres, positive = allowed)
 ```
-horizontal = +d  if inside inclusion AND outside every exclusion   (d = min distance to ANY edge)
-             −d  otherwise (outside inclusion, or inside an exclusion)
-             0   if within 1e-6 m of any edge
+sd(P)      = signed distance to polygon P's boundary: +dist inside P, −dist outside P,
+             0 within 1e-6 m of P's boundary
+horizontal = min( sd(inclusion), min over every exclusion E of −sd(E) )
 vertical   = min(alt_max − alt, alt − alt_min if set)
 clearance  = min(horizontal, vertical)
 reasons    = OUTSIDE_INCLUSION | INSIDE_EXCLUSION | ALT_MAX | ALT_MIN   (every one that applies)
 breach iff clearance < −1e-6   (so exactly on a boundary / exactly at the ceiling is NOT a breach)
 ```
-`d` is computed against **all** edges of the inclusion polygon and all exclusion polygons, not
-just the polygon the point is in.
+Each polygon contributes its own signed term and the overall value is the minimum. For
+non-overlapping zones this gives the same numbers as "min distance to any edge, signed by region"
+(the §3.4/§3.5 vectors are unchanged). It is also correct when exclusion zones **overlap**: a point
+exactly on zone A's edge but 50 m inside zone B gets min(…, −0, −50) = −50, a breach. The older
+"distance to any edge" form measured 0 there and missed it. Overlapping exclusions are therefore
+**allowed**, and the tests must include an overlapping pair. `INSIDE_EXCLUSION` is reported if
+any `sd(E) > eps`.
 
 ### 3.3 Point-in-polygon
 Ray casting with the half-open rule `(a.Y > p.Y) != (b.Y > p.Y)` so a ray through a vertex is
@@ -268,6 +273,10 @@ resume.** Only 1008/1009 get logged as "our bug or abuse".
 - Ring buffer: last **200** alert events in memory.
 - Reconnecting client sends `resume {instance_id, last_alert_seq}`.
   - Same `instance_id`: server replays alerts with `seq > last_alert_seq`, in order, then goes live.
+    The replay is handed to the client's writer as **one batch** and does not count against the
+    64-alert live queue (otherwise a client that missed 65+ alerts would be disconnected on every
+    resume). Live alerts that arrive during the replay are queued behind it; the client still
+    de-duplicates by `(instance_id, seq)`.
   - Different `instance_id` (server restarted — routine on Render free): the server's `hello`
     already carries the new id, so the client sees the change itself. It marks old alerts as
     "previous session", shows "server restarted", and starts from the new history (the server
@@ -314,6 +323,9 @@ Phase 5 tests whether a protocol-level ping frame also counts; do not rely on it
 
 ---
 ## 10. Simulator scenarios (deterministic: same seed ⇒ identical frame stream)
+Scenario files live in `backend/internal/sim/scenarios/` (embedded; same `go:embed` reason as
+`fence.json`). Paths may be offset by ~1 cm from the planar ideal so that lat/lon rounding never
+puts a tick exactly on a threshold; planar unit tests still use the exact values.
 | Name | What happens | Expected transitions |
 |---|---|---|
 | `patrol` | loops inside the lower leg at 10 m/s | stays INSIDE (maybe WARNING near edge if path is close — design path ≥ 60 m from all edges) |
@@ -338,8 +350,9 @@ read `GLOBAL_POSITION_INT` + `GPS_RAW_INT` (for `fix_type`, `satellites_visible`
 ## 12. Test discipline (carried over from earlier projects)
 1. Table tests for §1.3 conversions, §3.4/§3.5 vectors, §5.1 sequences.
 2. **Planted-bug mutation checks.** Suggested mutations, each must make ≥1 test fail:
-   flip `>` to `>=` in the ray rule; drop the `eps` (breach at c=0); compare against only the
-   nearest polygon's edges; use `vz` with the wrong sign; classify `WARNING` at `c < warn` instead of
+   flip `>` to `>=` on ONE end of the ray rule (flipping both ends is an equally valid half-open
+   rule, not a bug); drop the `eps` (breach at c=0); compare against only the nearest polygon's
+   edges; use only the first exclusion that contains the point (must fail the overlap test); use `vz` with the wrong sign; classify `WARNING` at `c < warn` instead of
    `≤`; reset `clear` counter wrongly; clear BREACH in 1 tick; treat `!valid` as "keep previous
    state"; send `heading=0` for unknown; drop alerts when the queue is full; hold the hub mutex
    while writing to a socket; forget `instance_id` in resume. Report caught/missed honestly.

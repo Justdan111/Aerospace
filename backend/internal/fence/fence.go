@@ -64,10 +64,28 @@ func (f *Fence) Eval(lat, lon, relAltM float64) Result {
 	return f.evalLocal(f.proj.ToLocal(lat, lon), relAltM)
 }
 
+// horizontal is the clearance to the fence lines alone, and which kinds of line are
+// crossed (SPEC §3.2).
+//
+// Every polygon gives its own answer and the worst one wins. Inside the inclusion
+// is good, so its signed distance counts as it is. Inside an exclusion is bad, so
+// there the sign is turned round. Taking the worst stays right when exclusions
+// overlap: being on the edge of one zone does not excuse being deep inside another.
+func (f *Fence) horizontal(p geo.Point) (clearance float64, outside, excluded bool) {
+	clearance = geo.SignedDistance(p, f.inclusion)
+	outside = clearance < 0
+	for _, ex := range f.exclusions {
+		d := geo.SignedDistance(p, ex)
+		excluded = excluded || d > 0
+		clearance = min(clearance, 0-d) // 0-d and not -d, which would turn 0 into -0
+	}
+	return clearance, outside, excluded
+}
+
 // evalLocal is Eval in local metres. The boundary cases of SPEC §3.4 can only be
 // tested here, because rounded lat/lon never lands exactly on an edge.
 func (f *Fence) evalLocal(p geo.Point, altM float64) Result {
-	clearance, outside, excluded := geo.SignedDistance(p, f.inclusion, f.exclusions)
+	clearance, outside, excluded := f.horizontal(p)
 	reasons := []Reason{}
 	if outside {
 		reasons = append(reasons, OutsideInclusion)
