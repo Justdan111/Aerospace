@@ -27,6 +27,8 @@ export type SessionState = {
   instanceId: string | null;
   /** The server restarted, and the user has not dismissed the notice. */
   restarted: boolean;
+  /** How many restarts were seen on this address. Each new one shows a short notice on the map. */
+  restarts: number;
 };
 
 export type AlertItem = {
@@ -91,12 +93,14 @@ export function createMonitor(deps: Deps) {
     fence: null,
     instanceId: null,
     restarted: false,
+    restarts: 0,
   });
 
   function handle(message: ServerMessage) {
     switch (message.type) {
       case 'hello': {
         const before = session.get().instanceId;
+        const restart = before !== null && before !== message.instance_id;
         seqAtHello = message.latest_alert_seq;
         originBeforeHello = before === null ? 'history' : 'missed';
         buzzedForMissed = false;
@@ -104,7 +108,8 @@ export function createMonitor(deps: Deps) {
           ...session.get(),
           fence: message.fence,
           instanceId: message.instance_id,
-          restarted: session.get().restarted || (before !== null && before !== message.instance_id),
+          restarted: session.get().restarted || restart,
+          restarts: session.get().restarts + (restart ? 1 : 0),
         });
         // Where the drone flew in the meantime is not known, so the trail starts again.
         telemetry.set({ ...telemetry.get(), state: message.state, trail: [] });
@@ -186,7 +191,7 @@ export function createMonitor(deps: Deps) {
       if (url !== session.get().url) {
         telemetry.set(noTelemetry);
         alerts.set([]);
-        session.set({ ...session.get(), url, fence: null, instanceId: null, restarted: false });
+        session.set({ ...session.get(), url, fence: null, instanceId: null, restarted: false, restarts: 0 });
       }
       setTicking();
       manager.start(url);

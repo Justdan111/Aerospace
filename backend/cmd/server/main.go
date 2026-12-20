@@ -81,7 +81,7 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	monitor := engine.New(field, server)
+	monitor := engine.New(field, server, log)
 	httpServer := &http.Server{
 		Handler: server.Handler(),
 		// Against clients that send or read as slowly as they can, to hold connections

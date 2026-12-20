@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"time"
 
@@ -57,6 +58,7 @@ type Engine struct {
 	fence   *fence.Fence
 	tracker *fence.Tracker
 	sink    Sink
+	log     *slog.Logger
 
 	updates, alerts uint64          // sequence numbers used so far
 	lastGood        telemetry.Frame // the last frame with a trusted position
@@ -68,9 +70,12 @@ type Engine struct {
 	previous *telemetry.Frame
 }
 
-// New returns an engine in state UNKNOWN.
-func New(f *fence.Fence, sink Sink) *Engine {
-	return &Engine{fence: f, tracker: fence.NewTracker(f.Config()), sink: sink}
+// New returns an engine in state UNKNOWN. log may be nil.
+func New(f *fence.Fence, sink Sink, log *slog.Logger) *Engine {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Engine{fence: f, tracker: fence.NewTracker(f.Config()), sink: sink, log: log}
 }
 
 // Run processes frames until ctx is cancelled.
@@ -103,6 +108,12 @@ func (e *Engine) Run(ctx context.Context, frames <-chan telemetry.Frame) {
 func (e *Engine) process(f telemetry.Frame) {
 	e.lastBootMs, e.clockKnown = f.TBootMs, true
 	trusted := f.Validate() == nil
+	if f.NewTrack && e.previous != nil {
+		// The only way to forget the reference other than a silence (SPEC §5.3). It is
+		// logged because a jump that is not checked should leave a trace.
+		e.log.Info("jump reference reset: the source started a new track", "t_boot_ms", f.TBootMs)
+		e.previous = nil
+	}
 	if trusted {
 		// A jump makes this frame untrusted, but the next one is compared with it. So
 		// if the vehicle really is over there, it is believed after a few frames.

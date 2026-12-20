@@ -60,8 +60,9 @@ func New(cfg Config) (*SimSource, error) {
 
 // Switch makes a running source abandon its flight and start another from the
 // beginning. The vehicle clock goes on, as for a drone that stays switched on. The
-// drone does jump to the new starting point, and the engine rightly calls that
-// UNKNOWN for a moment. Switch waits for Run to pick up the request, or for ctx to end.
+// drone jumps to the new starting point, so the first frame of the new flight is
+// marked NewTrack: an operator moved it, it is not a data fault (SPEC §5.3). Switch
+// waits for Run to pick up the request, or for ctx to end.
 func (s *SimSource) Switch(ctx context.Context, name string, seed uint64) error {
 	sc, err := findScenario(name)
 	if err != nil {
@@ -83,6 +84,7 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 
 	var bootMs uint32 // when the current flight began, on the vehicle's clock
 	var flownMs uint32
+	newTrack := false // the next frame sent is the first of a switched-to flight
 	fl := newFlight(s.scenario, s.cfg.Seed, s.cfg.TickHz)
 	for {
 		select {
@@ -92,6 +94,7 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 			bootMs += flownMs
 			flownMs = 0
 			fl = newFlight(p.scenario, p.seed, s.cfg.TickHz)
+			newTrack = true
 			continue
 		case <-ticks: // the value is ignored: frames depend on the count of ticks, never on the time
 		}
@@ -104,10 +107,12 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 			continue // the drone flies on, but nobody hears from it
 		}
 		frame.TBootMs += bootMs
+		frame.NewTrack = newTrack
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case out <- frame:
+			newTrack = false
 		}
 	}
 }

@@ -81,7 +81,7 @@ func fly(t *testing.T, name string, d time.Duration) *recorder {
 		rec = &recorder{start: time.Now()}
 		frames := make(chan telemetry.Frame)
 		go src.Run(t.Context(), frames)
-		go New(fc, rec).Run(t.Context(), frames)
+		go New(fc, rec, nil).Run(t.Context(), frames)
 		synctest.Sleep(d)
 	})
 	return rec
@@ -113,4 +113,38 @@ func TestEastBreachMatchesTheSpecTable(t *testing.T) {
 			t.Errorf("alert %d: tick %d clearance %.3f %s → %s, want %+v", i, tick, *a.ClearanceM, a.From, a.To, w)
 		}
 	}
+}
+
+// What the phone showed in Phase 4: switching scenario on a running server flashed
+// UNKNOWN and buzzed. Through the real simulator and engine, a switch from patrol to
+// east_breach must go INSIDE → WARNING → BREACH with no UNKNOWN in between.
+func TestScenarioSwitchGivesNoUnknown(t *testing.T) {
+	fc, err := fence.Demo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		src, err := sim.New(sim.Config{Scenario: "patrol", Seed: 42, TickHz: 5, Clock: sim.SystemClock{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := &recorder{start: time.Now()}
+		frames := make(chan telemetry.Frame)
+		go src.Run(t.Context(), frames)
+		go New(fc, rec, nil).Run(t.Context(), frames)
+		synctest.Sleep(10 * time.Second)
+		if err := src.Switch(t.Context(), "east_breach", 42); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(10 * time.Second)
+		got := transitions(rec.Alerts())
+		want := []fence.Transition{
+			{From: fence.Unknown, To: fence.Inside}, // the start of the server, not the switch
+			{From: fence.Inside, To: fence.Warning},
+			{From: fence.Warning, To: fence.Breach},
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("transitions %v, want %v", got, want)
+		}
+	})
 }

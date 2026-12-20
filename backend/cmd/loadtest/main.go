@@ -4,6 +4,7 @@
 //
 //	go run ./cmd/loadtest -n 50 -d 60s -pid $(pgrep -f bin/server)
 //	go run ./cmd/loadtest -n 5 -stuck 3 -rcvbuf 4096 -d 10m
+//	go run ./cmd/loadtest -tls -addr geofence-monitor.onrender.com -n 20 -d 60s
 package main
 
 import (
@@ -32,12 +33,19 @@ func main() {
 	rcvbuf := flag.Int("rcvbuf", 0, "receive buffer of the stuck clients in bytes; 0 keeps the system's default")
 	d := flag.Duration("d", time.Minute, "how long to measure")
 	pid := flag.Int("pid", 0, "process ID of the server, to report its CPU and memory")
+	secure := flag.Bool("tls", false, "use wss:// and https:// (a deployed server)")
 	flag.Parse()
+	if *secure {
+		wsScheme, httpScheme = "wss://", "https://"
+	}
 	if err := run(*addr, *n, *stuck, *rcvbuf, *pid, *d); err != nil {
 		fmt.Fprintln(os.Stderr, "loadtest:", err)
 		os.Exit(1)
 	}
 }
+
+// Schemes for the WebSocket and for /healthz. -tls changes both.
+var wsScheme, httpScheme = "ws://", "http://"
 
 func run(addr string, n, stuck, rcvbuf, pid int, d time.Duration) error {
 	before, err := health(addr)
@@ -130,7 +138,7 @@ type client struct {
 func (c *client) connect(ctx context.Context, addr string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c.conn, _, c.err = websocket.Dial(ctx, "ws://"+addr+"/ws", nil)
+	c.conn, _, c.err = websocket.Dial(ctx, wsScheme+addr+"/ws", nil)
 }
 
 func (c *client) read(ctx context.Context, from time.Time) {
@@ -195,7 +203,7 @@ func connectStuck(ctx context.Context, addr string, rcvbuf int) error {
 			return err
 		}
 	}
-	_, _, err := websocket.Dial(ctx, "ws://"+addr+"/ws", &websocket.DialOptions{
+	_, _, err := websocket.Dial(ctx, wsScheme+addr+"/ws", &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}},
 	})
 	return err
@@ -232,7 +240,7 @@ type healthz struct {
 
 func health(addr string) (healthz, error) {
 	var h healthz
-	resp, err := http.Get("http://" + addr + "/healthz")
+	resp, err := http.Get(httpScheme + addr + "/healthz")
 	if err != nil {
 		return h, err
 	}

@@ -1,4 +1,5 @@
 import { useKeepAwake } from 'expo-keep-awake';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { alertsMissed, bannerAlert } from '../monitor/createMonitor';
@@ -27,7 +28,11 @@ export function MonitorScreen() {
         <View style={styles.badge} pointerEvents="none">
           <Text style={styles.badgeText}>SIMULATED DATA · fictional fence</Text>
         </View>
-        <AlertBanner />
+        {/* One column, banner first: the restart notice can only sit below a banner, never on it. */}
+        <View testID="map-overlay" style={styles.overlay} pointerEvents="box-none">
+          <AlertBanner />
+          <RestartNotice />
+        </View>
       </View>
       <Hud />
     </View>
@@ -53,6 +58,26 @@ function AlertBanner() {
   );
 }
 
+const RESTART_NOTICE_MS = 5_000;
+
+/** Information only: no buzz, nothing to tap, gone after 5 s. The Alerts tab keeps the lasting notice. */
+function RestartNotice() {
+  const restarts = useSession((s) => s.restarts);
+  // The number of the last restart whose notice has had its 5 s.
+  const [expired, setExpired] = useState(0);
+  useEffect(() => {
+    if (restarts === 0) return;
+    const timer = setTimeout(() => setExpired(restarts), RESTART_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [restarts]);
+  if (restarts === 0 || expired === restarts) return null;
+  return (
+    <View style={styles.notice} pointerEvents="none" accessibilityLiveRegion="polite">
+      <Text style={styles.noticeText}>Server restarted. Alert numbers start again from 1.</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' },
   map: { flex: 1, backgroundColor: '#e5e7eb', justifyContent: 'center' },
@@ -67,11 +92,8 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   waiting: { textAlign: 'center', padding: 32, fontSize: 16, color: '#374151' },
+  overlay: { position: 'absolute', top: 12, left: 12, right: 12, gap: 8 },
   banner: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    right: 12,
     gap: 8,
     padding: 14,
     borderWidth: 3,
@@ -80,4 +102,12 @@ const styles = StyleSheet.create({
   },
   bannerTitle: { fontSize: 18, fontWeight: '800' },
   bannerText: { fontSize: 14, color: '#374151' },
+  notice: {
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+  },
+  noticeText: { color: '#fff', fontSize: 13, fontWeight: '600' },
 });

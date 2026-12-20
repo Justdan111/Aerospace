@@ -227,3 +227,53 @@ func TestWatchdogAt1400And1600Milliseconds(t *testing.T) {
 		})
 	}
 }
+
+// The first frame of a new simulated flight (an operator switched the scenario) is far
+// from the last frame of the old one. The source marks it, so it is not a data fault:
+// no UNKNOWN, no alert (SPEC §5.3).
+func TestNewTrackIsNotAJump(t *testing.T) {
+	for _, marked := range []bool{true, false} {
+		inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {
+			settle(t, rec, send)
+			before := len(rec.Alerts())
+			moved := insideFrame()
+			moved.Lat, moved.Lon = 9.076950, 7.399500 // 300 m west, still in the lower leg
+			moved.NewTrack = marked
+			send(moved)
+			got := lastState(rec)
+			if marked && (got != fence.Inside || len(rec.Alerts()) != before) {
+				t.Errorf("marked new track: state %v and %d new alerts, want INSIDE and none", got, len(rec.Alerts())-before)
+			}
+			if !marked && got != fence.Unknown {
+				t.Errorf("the same move without the mark: state %v, want UNKNOWN (it is a jump)", got)
+			}
+		})
+	}
+}
+
+// The mark forgets the reference for that one frame. A jump right after it is still a jump,
+// and a marked frame that is itself bad is still bad.
+func TestNewTrackResetsOnlyOnce(t *testing.T) {
+	inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {
+		settle(t, rec, send)
+		moved := insideFrame()
+		moved.Lon = 7.399500
+		moved.NewTrack = true
+		send(moved)
+		glitch := insideFrame() // back east, 300 m in 0.2 s, unmarked
+		send(glitch)
+		if got := lastState(rec); got != fence.Unknown {
+			t.Errorf("jump after a new track: %v, want UNKNOWN", got)
+		}
+	})
+	inBubble(t, func(t *testing.T, rec *recorder, send func(telemetry.Frame)) {
+		settle(t, rec, send)
+		bad := insideFrame()
+		bad.Fix = 1
+		bad.NewTrack = true
+		send(bad)
+		if got := lastState(rec); got != fence.Unknown {
+			t.Errorf("marked frame without a fix: %v, want UNKNOWN", got)
+		}
+	})
+}

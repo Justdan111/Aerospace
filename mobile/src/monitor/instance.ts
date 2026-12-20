@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 
 import { createMonitor } from './createMonitor';
@@ -16,12 +15,13 @@ export const monitor = createMonitor({
   },
 });
 
+/** The deployed server (Render, free tier). It sleeps when idle; the app shows "reconnecting" while it wakes. */
+export const PUBLIC_SERVER_URL = 'wss://geofence-monitor.onrender.com/ws';
+
 /**
- * Where to look for the server until someone sets an address. In development Expo Go
- * loads the app from the laptop, so hostUri holds the address of the laptop, and the
- * Go server runs on port 8080 of the same machine.
+ * Where to look for the server until someone sets an address in Settings. To use a server
+ * on a laptop instead: EXPO_PUBLIC_SERVER_URL=ws://<laptop-ip>:8080/ws npx expo start
  */
 export function defaultServerUrl(): string {
-  const laptop = Constants.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
-  return process.env.EXPO_PUBLIC_SERVER_URL ?? `ws://${laptop}:8080/ws`;
+  return process.env.EXPO_PUBLIC_SERVER_URL || PUBLIC_SERVER_URL;
 }
