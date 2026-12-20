@@ -21,7 +21,7 @@ the simulator's scripted scenarios produce **exactly** the expected transition l
 ### State machine
 - [ ] `Tracker.Step(valid, clearance) → (state, transition?)` implementing SPEC §5 exactly. Pure; no clock, no goroutines.
 - [ ] Replay the three verified sequences from §5.1 (out-and-back east breach, 16-tick boundary hover = exactly 2 transitions, UNKNOWN handling incl. straight-to-BREACH).
-- [ ] Property-style test: for random clearance sequences the tracker never emits two identical consecutive states and never goes BREACH→INSIDE directly.
+- [ ] Property-style test: for random clearance sequences the tracker never emits two identical consecutive states and only goes BREACH→INSIDE directly when the last `clear_ticks` clearances were all ≥ `hyst` and the current one is ≥ `warn+hyst` (SPEC §5). Add one hand-written sequence that exercises exactly that path.
 
 ### Engine and hub wiring
 - [ ] Engine goroutine: Source → validate → Eval → Tracker → publishes `telemetry` (now with real `state`, `reasons`, `clearance_m`) and `alert` on transition. Watchdog: no frame for 1.5 s → `Step(false, 0)`. Test with `synctest`.

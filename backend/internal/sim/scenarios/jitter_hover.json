@@ -1,0 +1,36 @@
+{
+  "notes": [
+    "SPEC 5.1 boundary hover: 3 ticks well inside, then 16 ticks of GPS jitter around the east edge, then holding still.",
+    "The positions are scripted one per tick. The vehicle is hovering, so it reports no velocity and no heading."
+  ],
+  "speed_mps": 0,
+  "noise_m": 0,
+  "loop": false,
+  "positions": [
+    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.403335417, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404054893, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404073107, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404059446, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404068554, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404074929, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404053071, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404071286, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404056714, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404077661, "alt_m": 50},
+    {"lat": 9.07739932, "lon": 7.404050339, "alt_m": 50}
+  ],
+  "run_ms": 10000,
+  "expect": [
+    {"at_ms": 600, "from": "UNKNOWN", "to": "INSIDE", "reasons": []},
+    {"at_ms": 800, "from": "INSIDE", "to": "WARNING", "reasons": []},
+    {"at_ms": 1000, "from": "WARNING", "to": "BREACH", "reasons": [ "OUTSIDE_INCLUSION" ]}
+  ]
+}
