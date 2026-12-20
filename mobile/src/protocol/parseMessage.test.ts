@@ -57,6 +57,8 @@ test.each<[string, unknown]>([
   ['reason not text', change('telemetry', { reasons: [1] })],
   ['alert number negative', change('alert', { seq: -1 })],
   ['alert number not whole', change('alert', { seq: 1.5 })],
+  ['alert without a time', change('alert', { server_time: undefined })],
+  ['alert time not a time', change('alert', { server_time: 'noon' })],
   ['gap not a boolean', change('alert', { gap: 'yes' })],
   ['fence null', change('hello', { fence: null })],
   ['fence with two corners', change('hello', { fence: { ...JSON.parse(golden('hello')).fence, inclusion: [[1, 2], [3, 4]] } })],

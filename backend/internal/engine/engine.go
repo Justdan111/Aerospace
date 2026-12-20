@@ -1,12 +1,14 @@
-// Package engine joins the pieces: every frame is validated, measured against the
+// Package engine joins the pieces: every frame is put in order, validated, measured against the
 // fence and fed to the state machine, and the outcome goes to a Sink (SPEC §4, §5).
 package engine
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"geofencemonitor/backend/internal/fence"
+	"geofencemonitor/backend/internal/geo"
 	"geofencemonitor/backend/internal/telemetry"
 )
 
@@ -31,6 +33,8 @@ type Alert struct {
 	// vehicle was last known to be.
 	Lat, Lon, RelAltM float64
 	TBootMs           uint32 // of the last frame received
+
+	At time.Time // when the state changed, on the server's clock
 }
 
 // Verdict is the engine's opinion at one moment.
@@ -57,6 +61,11 @@ type Engine struct {
 	updates, alerts uint64          // sequence numbers used so far
 	lastGood        telemetry.Frame // the last frame with a trusted position
 	lastBootMs      uint32          // of the last frame of any kind
+	clockKnown      bool            // lastBootMs can be compared with the next frame's
+
+	// The last frame whose values made sense, even if it was an impossible jump. nil
+	// when there is nothing to compare the next one with.
+	previous *telemetry.Frame
 }
 
 // New returns an engine in state UNKNOWN.
@@ -74,9 +83,17 @@ func (e *Engine) Run(ctx context.Context, frames <-chan telemetry.Frame) {
 		case <-ctx.Done():
 			return
 		case f := <-frames:
+			if e.clockKnown && f.TBootMs <= e.lastBootMs {
+				// Late or repeated: something newer has been processed already. It does not
+				// reset the watchdog either, so a stream of only old frames ends in UNKNOWN.
+				continue
+			}
 			stale.Reset(StaleAfter)
 			e.process(f)
 		case <-stale.C:
+			// The vehicle may have rebooted, with its clock back at zero. Whatever comes
+			// next is a fresh start.
+			e.clockKnown, e.previous = false, nil
 			// Not re-armed until the next frame: one silence is one event.
 			e.step(false, fence.Result{})
 		}
@@ -84,8 +101,16 @@ func (e *Engine) Run(ctx context.Context, frames <-chan telemetry.Frame) {
 }
 
 func (e *Engine) process(f telemetry.Frame) {
-	e.lastBootMs = f.TBootMs
+	e.lastBootMs, e.clockKnown = f.TBootMs, true
 	trusted := f.Validate() == nil
+	if trusted {
+		// A jump makes this frame untrusted, but the next one is compared with it. So
+		// if the vehicle really is over there, it is believed after a few frames.
+		if e.previous != nil && jumped(*e.previous, f) {
+			trusted = false
+		}
+		e.previous = &f
+	}
 	var result fence.Result
 	if trusted {
 		e.lastGood = f
@@ -94,6 +119,23 @@ func (e *Engine) process(f telemetry.Frame) {
 	verdict := e.step(trusted, result)
 	e.updates++
 	e.sink.Telemetry(Update{Seq: e.updates, Frame: f, Verdict: verdict})
+}
+
+const (
+	// A vehicle may move this many times further than its reported speed explains...
+	jumpFactor = 3
+	// ...plus this much for GPS error, which also moves a vehicle that stands still.
+	jumpSlackM = 10
+)
+
+// jumped reports whether a vehicle cannot have got from a to b in the time between
+// them. Both frames must be valid, and b the later one.
+func jumped(a, b telemetry.Frame) bool {
+	d := geo.NewProjection(a.Lat, a.Lon).ToLocal(b.Lat, b.Lon)
+	distance := math.Hypot(math.Hypot(d.X, d.Y), b.RelAltM-a.RelAltM)
+	seconds := float64(b.TBootMs-a.TBootMs) / 1000
+	// The higher of the two speeds, because it may have braked or accelerated.
+	return !(distance <= jumpFactor*max(a.Speed(), b.Speed())*seconds+jumpSlackM)
 }
 
 // step advances the state machine, and sends an alert if the state changed.
@@ -109,7 +151,7 @@ func (e *Engine) step(trusted bool, r fence.Result) Verdict {
 		e.sink.Alert(Alert{
 			Seq: e.alerts, From: change.From, To: change.To, Verdict: v,
 			Lat: e.lastGood.Lat, Lon: e.lastGood.Lon, RelAltM: e.lastGood.RelAltM,
-			TBootMs: e.lastBootMs,
+			TBootMs: e.lastBootMs, At: time.Now(),
 		})
 	}
 	return v

@@ -29,6 +29,12 @@ function text(o: Json, key: string): string {
   return value;
 }
 
+function time(o: Json, key: string): string {
+  const value = text(o, key);
+  if (Number.isNaN(Date.parse(value))) throw new BadField(key);
+  return value;
+}
+
 function num(o: Json, key: string, min = -Infinity, max = Infinity): number {
   const value = o[key];
   // isFinite also turns down the Infinity that JSON.parse makes of 1e999.
@@ -138,6 +144,7 @@ function read(type: string, o: Json): ServerMessage | null {
         ...position(o),
         rel_alt_m: num(o, 'rel_alt_m'),
         t_boot_ms: count(o, 't_boot_ms'),
+        server_time: time(o, 'server_time'),
         gap: o.gap === true,
       };
     case 'heartbeat':

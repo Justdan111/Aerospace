@@ -306,7 +306,7 @@ func TestGetState(t *testing.T) {
 			t.Errorf("before any telemetry: %v", got)
 		}
 		for range 3 {
-			r.frames <- goldenFrame()
+			r.frames <- r.frame()
 		}
 		synctest.Sleep(700 * time.Millisecond)
 		got = getJSON(t, r, "/v1/state")
@@ -333,11 +333,11 @@ func controlServer(t *testing.T, token string) (post func(auth, body string) int
 	s, err := New(Config{
 		Hub: hub.New(1), SimToken: token,
 		SwitchScenario: func(_ context.Context, name string, seed uint64) error {
-			switch name {
-			case "nope":
-				return fmt.Errorf("%w: nope", sim.ErrUnknownScenario)
-			case "broken":
+			if name == "broken" {
 				return errors.New("not running")
+			}
+			if !slices.Contains(sim.Scenarios(), name) {
+				return fmt.Errorf("%w: %s", sim.ErrUnknownScenario, name)
 			}
 			*calls = append(*calls, fmt.Sprintf("%s/%d", name, seed))
 			return nil

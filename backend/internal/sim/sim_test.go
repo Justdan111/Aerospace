@@ -398,6 +398,11 @@ func TestSwitchScenario(t *testing.T) {
 		}
 		cfg := patrolConfig(7)
 		cfg.Scenario = "east_breach"
+		// The same flight, except that the drone stays switched on: its clock goes on
+		// from the 10 frames before.
+		for i := range got {
+			got[i].TBootMs -= 10 * 200
+		}
 		if want := collect(t, newSource(t, cfg), 20); !bytes.Equal(encode(t, got), encode(t, want)) {
 			t.Error("after Switch the frames are not those of a fresh east_breach flight")
 		}

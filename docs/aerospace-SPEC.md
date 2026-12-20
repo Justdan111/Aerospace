@@ -170,6 +170,9 @@ from edges. Don't write a lat/lon test that claims "on the edge".
   (stable since Go 1.25; verified: a 300-tick, 60-simulated-second 5 Hz loop runs in ~2 ms with
   exact `time.Since == 60s`).
 - **GPS fix loss:** `Fix < 3` → `valid=false` → UNKNOWN, regardless of the position fields.
+- App timeouts (phone's monotonic clock): **3 s** without telemetry → hide the drone state
+  ("NO DATA"); **15 s** without any message → treat the socket as dead and replace it;
+  **10 s** without `hello` after connecting → abandon that attempt and back off.
 - Clock rule: never subtract a server timestamp from a phone clock. The app measures *age of data*
   as "time since I last received a telemetry message" on its own monotonic clock.
 
@@ -231,8 +234,11 @@ Result: **exactly 2 transitions** (tick 0 INSIDE→WARNING, tick 1 WARNING→BRE
 ```json
 {"type":"alert","v":1,"seq":17,"drone_id":"sim-1","from":"WARNING","to":"BREACH",
  "reasons":["OUTSIDE_INCLUSION"],"clearance_m":-2.0,"lat":9.0774,"lon":7.4041,
- "rel_alt_m":50.0,"t_boot_ms":201500}
+ "rel_alt_m":50.0,"t_boot_ms":201500,"server_time":"2026-12-19T14:03:07.412Z"}
 ```
+`server_time` (RFC 3339, UTC, set when the transition happens) is **for display only**: "BREACH at
+14:03:07 (server time)", above all for alerts replayed after a disconnect. It is never subtracted from
+the phone's clock; data age still comes from the phone's own monotonic clock (§4).
 `seq` is a server-wide, strictly increasing integer from 1. It resets only if the server restarts —
 which is why clients also compare `instance_id` (§7).
 

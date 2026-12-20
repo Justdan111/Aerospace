@@ -56,6 +56,20 @@ test('data age runs on the clock of the phone, whatever the server says the time
   expect(t.monitor.display()).toBe('INSIDE');
 });
 
+test('the server time of an alert is for showing only: the age of the data ignores it', () => {
+  const t = setup();
+  t.goLive();
+  t.receive('telemetry', { state: 'WARNING' });
+  jest.advanceTimersByTime(1_000);
+  for (const [seq, server_time] of [[1, '1999-01-01T00:00:00Z'], [2, '2099-01-01T00:00:00Z']] as const) {
+    t.receive('alert', { seq, server_time });
+    expect(t.monitor.dataAgeMs()).toBe(1_000);
+    expect(t.monitor.display()).toBe('BREACH');
+  }
+  jest.advanceTimersByTime(2_500);
+  expect(t.monitor.display()).toBe('NO_DATA');
+});
+
 test('heartbeats without telemetry: the link is fine but the state is not shown', () => {
   const t = setup();
   t.goLive();

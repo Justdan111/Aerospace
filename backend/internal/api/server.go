@@ -108,7 +108,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 		InstanceID string `json:"instance_id"`
 		UptimeS    int64  `json:"uptime_s"`
 		Clients    int    `json:"clients"`
-	}{"ok", s.cfg.InstanceID, int64(time.Since(s.started).Seconds()), s.cfg.Hub.Count()})
+		Dropped    uint64 `json:"dropped_telemetry"`
+	}{"ok", s.cfg.InstanceID, int64(time.Since(s.started).Seconds()), s.cfg.Hub.Count(), s.cfg.Hub.DroppedTelemetry()})
 }
 
 // writeJSON sends v. If it fails the client has gone, and there is nobody to tell.

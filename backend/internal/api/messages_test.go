@@ -46,7 +46,7 @@ func TestMessagesMatchGoldenFiles(t *testing.T) {
 
 	alert := engine.Alert{
 		Seq: 17, From: fence.Warning, To: fence.Breach, Verdict: breach,
-		Lat: 9.0774, Lon: 7.4041, RelAltM: 50, TBootMs: 201500,
+		Lat: 9.0774, Lon: 7.4041, RelAltM: 50, TBootMs: 201500, At: goldenTime,
 	}
 	lost := alert
 	lost.To, lost.Verdict = fence.Unknown, unknown

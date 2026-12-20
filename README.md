@@ -4,7 +4,7 @@
 against a made-up geofence. It is not certified, has not been validated against real flights, and
 must not be used to plan, authorise or monitor real aircraft operations.
 
-Status: **Phase 3 of 5.** A Go server checks every position of a simulated drone against a geofence and
+Status: **Phase 4 of 5.** A Go server checks every position of a simulated drone against a geofence and
 streams telemetry and alerts over WebSocket. An Expo app shows the drone on a map, buzzes on a breach, and
 after a lost connection asks for the alerts it missed. If the link or the data is not trustworthy, the app
 says so and never shows the last state as if it were current.
@@ -52,9 +52,25 @@ cd mobile && npm install && npx expo start      # terminal 2, then scan the QR c
 The app looks for the server on the computer that runs Expo, port 8080. Another address can be set in the
 app under Settings, or with `EXPO_PUBLIC_SERVER_URL`.
 
+The fence on the map is invented, even though the streets under it are real. The map always says so.
+
 ## Test it
 `make check` runs gofmt, `go vet` and the Go tests with the race detector. `make check-app` runs the type check,
 lint and tests of the app. Both sides test against the same messages in `fixtures/protocol`.
+
+These take longer and are run by hand:
+
+```
+make fuzz                           # random input, one minute per target
+make chaos                          # kills and restarts a real server under the app's connection code
+make loadtest                       # 50 clients for a minute, against a server that is already running
+```
+
+`go run ./cmd/loadtest -help` lists its options, such as clients that never read. For more than 50 clients, start
+the server with a higher `MAX_CLIENTS`.
+
+`npm audit` reports 22 moderate findings. They are in Expo's own build tools and in Jest, which run on the
+developer's computer and are not part of the app. The offered fix would install Expo 52, so it was not applied.
 
 ## Documents
 [Project](docs/aerospace-PROJECT.md) · [Spec](docs/aerospace-SPEC.md) ·
@@ -62,4 +78,5 @@ lint and tests of the app. Both sides test against the same messages in `fixture
 [Day 2 notes](docs/notes/day2.md) · [Day 2 code walkthrough](docs/notes/day2-walkthrough.md) ·
 [Day 2 planted bugs](docs/notes/day2-mutations.md) ·
 [Day 3 notes](docs/notes/day3.md) · [Day 3 code walkthrough](docs/notes/day3-walkthrough.md) ·
-[Day 3 planted bugs](docs/notes/day3-mutations.md)
+[Day 3 planted bugs](docs/notes/day3-mutations.md) ·
+[Day 4 hardening notes](docs/notes/day4-hardening.md) · [Day 4 planted bugs](docs/notes/day4-mutations.md)

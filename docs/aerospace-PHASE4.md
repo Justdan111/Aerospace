@@ -6,6 +6,10 @@ Read first: SPEC.md §8, §9, §12.
 Try to break it, then prove you couldn't. Everything adversarial that a free public WebSocket endpoint will meet.
 
 ## Checklist
+### Carried over from Phase 3 (do first)
+- [ ] Add `server_time` to `alert` (SPEC §5.2): Go struct, golden fixture, TS type and parser, Alerts tab shows "at HH:MM:SS (server)". A test proves it is never used in data-age maths.
+- [ ] A permanent "SIMULATED DATA · fictional fence" badge on the map that can't be dismissed. On iOS use `mapType="mutedStandard"` so real street labels don't draw the eye, and turn points of interest off. The fence sits over real streets, and anyone watching the recording must not think it marks a real restricted area.
+
 ### Backpressure and fan-out
 - [ ] Test: a client that connects and never reads. Producer rate stays 5 Hz (measure), other clients unaffected, the stuck client is closed with 4001 within a bounded time, memory stays flat.
 - [ ] Alerts never dropped for healthy clients under a burst (scenario that flaps hard); latest-wins telemetry drops are counted and exposed in `/healthz` (`dropped_telemetry`).

@@ -1,7 +1,7 @@
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 
 import { needsAck, unacknowledged, type AlertItem } from '../monitor/createMonitor';
-import { formatClearance } from '../monitor/format';
+import { formatClearance, formatServerTime } from '../monitor/format';
 import { useAlerts, useSession } from '../monitor/hooks';
 import { monitor } from '../monitor/instance';
 import { Button } from './Button';
@@ -46,7 +46,7 @@ function Row({ item, previous }: { item: AlertItem; previous: boolean }) {
   const { alert, origin } = item;
   const look = LOOK[alert.to];
   const notes = [
-    `received ${item.receivedAt.toLocaleTimeString()}`,
+    formatServerTime(alert.server_time),
     ORIGIN[origin],
     previous && 'previous session',
     needsAck(item) && 'not acknowledged',

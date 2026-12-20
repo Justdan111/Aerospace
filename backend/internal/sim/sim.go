@@ -59,8 +59,9 @@ func New(cfg Config) (*SimSource, error) {
 }
 
 // Switch makes a running source abandon its flight and start another from the
-// beginning. The vehicle clock restarts too, as if the drone had rebooted. It
-// waits for Run to pick up the request, or for ctx to end.
+// beginning. The vehicle clock goes on, as for a drone that stays switched on. The
+// drone does jump to the new starting point, and the engine rightly calls that
+// UNKNOWN for a moment. Switch waits for Run to pick up the request, or for ctx to end.
 func (s *SimSource) Switch(ctx context.Context, name string, seed uint64) error {
 	sc, err := findScenario(name)
 	if err != nil {
@@ -80,12 +81,16 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 	ticks, stop := s.cfg.Clock.Tick(time.Second / time.Duration(s.cfg.TickHz))
 	defer stop()
 
+	var bootMs uint32 // when the current flight began, on the vehicle's clock
+	var flownMs uint32
 	fl := newFlight(s.scenario, s.cfg.Seed, s.cfg.TickHz)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case p := <-s.switches:
+			bootMs += flownMs
+			flownMs = 0
 			fl = newFlight(p.scenario, p.seed, s.cfg.TickHz)
 			continue
 		case <-ticks: // the value is ignored: frames depend on the count of ticks, never on the time
@@ -94,9 +99,11 @@ func (s *SimSource) Run(ctx context.Context, out chan<- telemetry.Frame) error {
 		if err != nil {
 			return err
 		}
-		if fl.sc.NoLink.contains(frame.TBootMs) {
+		flownMs = frame.TBootMs // a flight counts from its own start
+		if fl.sc.NoLink.contains(flownMs) {
 			continue // the drone flies on, but nobody hears from it
 		}
+		frame.TBootMs += bootMs
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

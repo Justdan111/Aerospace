@@ -24,8 +24,7 @@ real iPhone before anything else was built. The Play Store version was not check
 Not possible in the simulator: haptics and airplane mode. Those need the phone.
 
 ## Open
-- An alert carries no time of day, only `t_boot_ms`. For a missed alert the app can show when it was *received*, not
-  when it happened.
+- Settled on day 4: alerts now carry the server's time of day, so a missed alert shows when it happened.
 - Going from Wi-Fi to mobile data without a moment of "no network" is only noticed through silence (up to 15 s).
 - `npm audit` reports 22 moderate findings, through `minimatch` in Expo's own build tools and Jest. The offered fix
   would install Expo 52, so it was not applied.

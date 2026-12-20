@@ -63,20 +63,24 @@ func (f Frame) Validate() error {
 	if !(f.Lat >= -90 && f.Lat <= 90) || !(f.Lon >= -180 && f.Lon <= 180) {
 		return fmt.Errorf("%w: lat %v lon %v", ErrPosition, f.Lat, f.Lon)
 	}
-	if f.Fix < 3 {
+	if f.Fix < 3 || f.Fix > math.MaxUint8 { // more than a byte can hold is not a fix type at all
 		return fmt.Errorf("%w: fix type %d", ErrNoFix, f.Fix)
 	}
 	if !(f.RelAltM >= -500 && f.RelAltM <= 20000) {
 		return fmt.Errorf("%w: %v m", ErrAltitude, f.RelAltM)
 	}
-	speed := math.Sqrt(f.VNorth*f.VNorth + f.VEast*f.VEast + f.VDown*f.VDown)
-	if !(speed <= 100) {
+	if speed := f.Speed(); !(speed <= 100) {
 		return fmt.Errorf("%w: %v m/s", ErrSpeed, speed)
 	}
 	if f.HeadingDeg != nil && !validHeading(*f.HeadingDeg) {
 		return fmt.Errorf("%w: %v°", ErrHeading, *f.HeadingDeg)
 	}
 	return nil
+}
+
+// Speed is how fast the vehicle moves in any direction, in m/s.
+func (f Frame) Speed() float64 {
+	return math.Sqrt(f.VNorth*f.VNorth + f.VEast*f.VEast + f.VDown*f.VDown)
 }
 
 func validHeading(deg float64) bool { return deg >= 0 && deg < 360 }

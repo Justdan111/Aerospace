@@ -83,9 +83,14 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	}
 	monitor := engine.New(field, server)
 	httpServer := &http.Server{
-		Handler:           server.Handler(),
-		ReadHeaderTimeout: 5 * time.Second, // a client that dribbles headers cannot hold a connection
+		Handler: server.Handler(),
+		// Against clients that send or read as slowly as they can, to hold connections
+		// open. None of these apply to a WebSocket once it is upgraded.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second, // headers and body
+		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	// The pipeline has its own context, not ctx, because it must outlive the

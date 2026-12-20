@@ -6,12 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"geofencemonitor/backend/internal/fence"
 	"geofencemonitor/backend/internal/hub"
 	"geofencemonitor/backend/internal/telemetry"
+	"geofencemonitor/backend/internal/testnet"
 
 	"github.com/coder/websocket"
 )
@@ -30,6 +30,15 @@ type rig struct {
 	hub    *hub.Hub
 	http   *httptest.Server
 	frames chan telemetry.Frame
+
+	bootMs atomic.Uint32 // of the last frame made by frame
+}
+
+// frame is the golden frame with the next time stamp.
+func (r *rig) frame() telemetry.Frame {
+	f := goldenFrame()
+	f.TBootMs = r.bootMs.Add(200)
+	return f
 }
 
 // network is the transport a rig runs on.
@@ -64,12 +73,12 @@ func newRig(t *testing.T, maxClients int, nw network, origins ...string) *rig {
 		r.http = httptest.NewTestServer(t, s.Handler())
 		r.http.Client() // the in-memory server only sets its URL on the first call
 	case pipe:
-		ln := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+		ln := testnet.Listen()
 		r.http = httptest.NewUnstartedServer(s.Handler())
 		r.http.Listener.Close()
 		r.http.Listener = ln
 		r.http.Start()
-		r.http.Client().Transport.(*http.Transport).DialContext = ln.dial
+		r.http.Client().Transport.(*http.Transport).DialContext = ln.DialContext
 	}
 	go h.Run(ctx)
 	go s.Heartbeats(ctx)
@@ -87,37 +96,6 @@ func newRig(t *testing.T, maxClients int, nw network, origins ...string) *rig {
 	return r
 }
 
-// pipeListener is a net.Listener whose connections are net.Pipe pairs.
-type pipeListener struct {
-	conns  chan net.Conn
-	closed chan struct{}
-	once   sync.Once
-}
-
-func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
-	client, server := net.Pipe()
-	select {
-	case l.conns <- server:
-		return client, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case c := <-l.conns:
-		return c, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.closed) }); return nil }
-func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
-
 // feed sends a frame every 200 ms until ctx ends, like the simulator.
 func (r *rig) feed(ctx context.Context) {
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -131,7 +109,7 @@ func (r *rig) feed(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case r.frames <- goldenFrame():
+		case r.frames <- r.frame():
 		}
 	}
 }
@@ -394,8 +372,17 @@ func TestWaitGivesUpWhenItsContextEnds(t *testing.T) {
 func TestHealthzAndClientLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, 2, memory)
-		next(t, r.dial(t))
-		next(t, r.dial(t))
+		for range 2 {
+			c := r.dial(t)
+			next(t, c)
+			go func() { // keep reading, or the server lets it go
+				for {
+					if _, _, err := c.Read(t.Context()); err != nil {
+						return
+					}
+				}
+			}()
+		}
 		synctest.Sleep(90 * time.Second)
 
 		if _, resp, err := r.tryDial(t.Context(), nil); err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
@@ -529,4 +516,20 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		<-poll.C
 	}
+}
+
+// fuzzRig is a hub with some history and a server, without a network.
+func fuzzRig(t *testing.T) *rig {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	h := hub.New(1)
+	go h.Run(ctx)
+	s, err := New(Config{Hub: h, Log: slog.New(slog.DiscardHandler), InstanceID: "TESTINSTANCE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{api: s, hub: h}
+	r.raise(1, 5)
+	return r
 }

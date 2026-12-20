@@ -82,6 +82,17 @@ test('silence on an open connection turns INSIDE into NO DATA by itself', async 
   expect(screen.getAllByText('NO DATA')).toHaveLength(2);
 });
 
+test('the map always says that the data is simulated, also while offline', async () => {
+  await render(<MonitorScreen />);
+  await hello();
+  expect(screen.getByText('SIMULATED DATA · fictional fence')).toBeTruthy();
+  expect(screen.getByTestId('map')).toHaveProp('mapType', 'mutedStandard');
+  expect(screen.getByTestId('map')).toHaveProp('showsPointsOfInterests', false);
+  await receive('alert', { seq: 1 });
+  await act(() => monitor.setOnline(false));
+  expect(screen.getByText('SIMULATED DATA · fictional fence')).toBeTruthy();
+});
+
 test('an unknown heading has no arrow', async () => {
   await render(<MonitorScreen />);
   await hello();
@@ -138,6 +149,7 @@ test('the list shows missed alerts, gaps, and what belongs to the previous sessi
   await hello({ instance_id: 'OTHER', latest_alert_seq: 300 });
   await receive('alert_gap', { seq: 101 });
   expect(screen.getByText(/while disconnected/i)).toBeTruthy();
+  expect(screen.getAllByText(/at \d\d:\d\d:\d\d \(server\)/)).toHaveLength(2);
   expect(screen.getByText(/some alerts missed/i)).toBeTruthy();
   expect(screen.getByText(/previous session/i)).toBeTruthy();
   expect(screen.getByText(/server restarted/i)).toBeTruthy();

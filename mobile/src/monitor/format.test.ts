@@ -1,4 +1,4 @@
-import { formatAge, formatClearance, formatHeading } from './format';
+import { formatAge, formatClearance, formatHeading, formatServerTime } from './format';
 
 test('heading', () => {
   expect(formatHeading(null)).toBe('unknown');
@@ -19,4 +19,10 @@ test('age', () => {
   expect(formatAge(400)).toBe('under 1 s');
   expect(formatAge(14_900)).toBe('14 s');
   expect(formatAge(125_000)).toBe('2 min 5 s');
+});
+
+test('server time is shown in the time zone of the phone and says whose clock it is', () => {
+  const local = new Date('2026-12-19T15:04:05.123Z');
+  const clock = [local.getHours(), local.getMinutes(), local.getSeconds()].map((n) => String(n).padStart(2, '0'));
+  expect(formatServerTime('2026-12-19T15:04:05.123Z')).toBe(`at ${clock.join(':')} (server)`);
 });

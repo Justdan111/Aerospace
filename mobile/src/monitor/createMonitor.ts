@@ -39,7 +39,6 @@ export type AlertItem = {
    * history: happened before the app was opened.
    */
   origin: 'live' | 'missed' | 'history';
-  receivedAt: Date;
   acknowledged: boolean;
 };
 
@@ -147,7 +146,7 @@ export function createMonitor(deps: Deps) {
     if (items.some((i) => i.key === key)) return;
 
     const origin: AlertItem['origin'] = alert.seq > seqAtHello ? 'live' : originBeforeHello;
-    const item: AlertItem = { key, instanceId, alert, origin, receivedAt: new Date(), acknowledged: origin === 'history' };
+    const item: AlertItem = { key, instanceId, alert, origin, acknowledged: origin === 'history' };
     alerts.set([item, ...items].slice(0, MAX_ALERTS));
 
     // A replayed alert is old news about the state: hello already said how things are now.

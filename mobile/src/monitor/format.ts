@@ -16,3 +16,10 @@ export function formatAge(ms: number | null): string {
   if (seconds < 60) return `${seconds} s`;
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
+
+/** For alerts. Says whose clock it is, because the phone's may differ. */
+export function formatServerTime(iso: string): string {
+  const t = new Date(iso);
+  const clock = [t.getHours(), t.getMinutes(), t.getSeconds()].map((n) => String(n).padStart(2, '0'));
+  return `at ${clock.join(':')} (server)`;
+}
