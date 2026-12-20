@@ -42,6 +42,13 @@ type Frame struct {
 	HeadingDeg *float64 // nil means unknown; 0 means due north
 	Fix        int
 	Sats       int
+
+	// NewTrack is set by a source on the first frame after an operator deliberately
+	// put the vehicle somewhere else (today only the simulator's scenario switch). The
+	// engine then does not compare this one frame with the last, so the move is not
+	// called an impossible jump (SPEC §5.3). Nothing on the wire sets it: FromWire
+	// leaves it false, so a real autopilot can never use it to hide a jump.
+	NewTrack bool `json:",omitempty"`
 }
 
 // Reasons a frame cannot be trusted. Callers compare with errors.Is.

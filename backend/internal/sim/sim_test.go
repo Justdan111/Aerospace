@@ -403,6 +403,13 @@ func TestSwitchScenario(t *testing.T) {
 		for i := range got {
 			got[i].TBootMs -= 10 * 200
 		}
+		// The first frame of the new flight says so, and only that one (SPEC §5.3).
+		for i, f := range got {
+			if f.NewTrack != (i == 0) {
+				t.Errorf("frame %d after the switch: NewTrack = %v", i, f.NewTrack)
+			}
+		}
+		got[0].NewTrack = false
 		if want := collect(t, newSource(t, cfg), 20); !bytes.Equal(encode(t, got), encode(t, want)) {
 			t.Error("after Switch the frames are not those of a fresh east_breach flight")
 		}

@@ -139,6 +139,42 @@ test('a breach shows a banner and buzzes; acknowledging removes the banner', asy
   expect(screen.queryByText(/outside the allowed area/i)).toBeNull();
 });
 
+test('a server restart shows a short notice on the map, under a breach banner, without a buzz', async () => {
+  await render(<MonitorScreen />);
+  await hello();
+  expect(screen.queryByText(/server restarted/i)).toBeNull(); // the first server is not a restart
+  await receive('alert', { seq: 1 });
+  const buzzes = calls(Haptics.notificationAsync);
+  await act(() => sockets[0].end(1006));
+  await after(16_000);
+  await hello({ instance_id: 'OTHER' });
+  expect(screen.getByText(/server restarted/i)).toBeTruthy();
+  expect(screen.getByText(/BREACH: outside the allowed area/i)).toBeTruthy(); // not replaced
+  // Both in one column, banner first: the notice can only ever sit below it, never on top.
+  const column = screen.getByTestId('map-overlay');
+  const texts = JSON.stringify(column.props.children.map((c: { type: { name?: string } }) => c?.type?.name));
+  expect(texts).toBe(JSON.stringify(['AlertBanner', 'RestartNotice']));
+  expect(calls(Haptics.notificationAsync)).toBe(buzzes);
+  await after(4_900);
+  expect(screen.getByText(/server restarted/i)).toBeTruthy();
+  await after(200);
+  expect(screen.queryByText(/server restarted/i)).toBeNull();
+  expect(screen.getByText(/BREACH: outside the allowed area/i)).toBeTruthy();
+});
+
+test('a second restart shows the notice again', async () => {
+  await render(<MonitorScreen />);
+  await hello();
+  for (const id of ['SECOND', 'THIRD']) {
+    await act(() => sockets[sockets.length - 1].end(1006));
+    await after(16_000);
+    await hello({ instance_id: id });
+    expect(screen.getByText(/server restarted/i)).toBeTruthy();
+    await after(5_100);
+    expect(screen.queryByText(/server restarted/i)).toBeNull();
+  }
+});
+
 test('the list shows missed alerts, gaps, and what belongs to the previous session', async () => {
   await render(<AlertsScreen />);
   expect(screen.getByText(/no alerts/i)).toBeTruthy();

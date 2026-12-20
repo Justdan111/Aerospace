@@ -11,3 +11,6 @@
 # Secrets
 .env
 .env.*
+
+# Demo recordings: uploaded through GitHub's editor, never committed
+demo/

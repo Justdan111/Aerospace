@@ -242,6 +242,40 @@ the phone's clock; data age still comes from the phone's own monotonic clock (§
 `seq` is a server-wide, strictly increasing integer from 1. It resets only if the server restarts —
 which is why clients also compare `instance_id` (§7).
 
+### 5.3 Frame-sequence rules (added after Phase 4; numbers from `docs/notes/day4-hardening.md`)
+- **Old or duplicate frames** (`t_boot_ms` ≤ the last accepted one, by any amount): dropped
+  silently. They don't count as invalid, don't move the state machine, and **don't feed the stale
+  watchdog**, so a stream of only old frames ends in UNKNOWN after 1.5 s. (Not counted or logged:
+  known limit.)
+- **Vehicle clock restart** (`t_boot_ms` back near zero): every frame looks old, so all are dropped
+  and the 1.5 s watchdog fires → UNKNOWN. The watchdog also forgets the last `t_boot_ms` and the
+  jump reference, so the next frame is a fresh start; INSIDE again after `unknown_clear_ticks` (3)
+  valid frames. Measured: UNKNOWN after 1.5 s, INSIDE 3 frames later.
+- **Impossible jump**: with `a` the last frame whose values made sense and `b` the new one,
+  `d = 3-D distance(a, b)` (horizontal in the local frame of §2, plus the `rel_alt_m` change) and
+  `dt = (b.t_boot_ms − a.t_boot_ms) / 1000`. The frame is a jump, and untrusted → UNKNOWN, if
+  `d > 3 × max(speed(a), speed(b)) × dt + 10 m`. The higher of the two speeds is used because the
+  vehicle may have braked or accelerated. Boundary vectors (200 ms apart): hovering, 9.9 m → not a
+  jump, 10.1 m → jump; at 10 m/s, 15.9 m → not, 16.1 m → jump; 100 m in a 4 s gap at 10 m/s → not.
+  The 10 m floor stops GPS noise on a hovering drone (speed 0) from tripping it, so **a wrong
+  position closer than 10 m goes unnoticed** (accepted limitation, in the README). The jump frame
+  becomes the new reference, so if the vehicle really is there it is believed: UNKNOWN for the jump
+  frame, then the state machine's usual 3 valid frames, then classified (e.g. straight to BREACH).
+  A jump back inside never clears a BREACH directly: it goes through UNKNOWN.
+- **Simulator scenario switch** (an operator action on the server, `POST /v1/sim/scenario`): the
+  simulator marks the **first frame of the new flight** with `NewTrack` (an in-memory field, never
+  on the wire; `FromWire` always leaves it false, so a real autopilot can't set it). For that one
+  frame the engine forgets the jump reference, so the switch is **not** reported as a data fault (no
+  UNKNOWN blip, no buzz), and logs `jump reference reset: the source started a new track`. The mark
+  travels in the frame stream, so it can't race with the frames the way a separate "reset" call
+  from the HTTP handler could. The vehicle clock keeps counting across a switch (the drone "stays
+  switched on"). The tracker is **not** reset: a switch away from a BREACH still has to clear it
+  the normal way. Apart from this mark, the only thing that forgets the reference is a 1.5 s
+  silence, which is already UNKNOWN. Tests: a marked 300 m move stays INSIDE with no alert; the
+  same move unmarked is UNKNOWN; a jump on the frame after a marked one is still UNKNOWN; a marked
+  frame with no fix is still UNKNOWN; patrol → east_breach through the real simulator and engine
+  gives INSIDE → WARNING → BREACH with no UNKNOWN.
+
 ---
 ## 6. Protocol (v1, JSON text frames over WebSocket at `/ws`)
 
@@ -308,6 +342,15 @@ resume.** Only 1008/1009 get logged as "our bug or abuse".
 - Goroutine ownership: engine goroutine owns tracker state; hub goroutine owns the client set;
   per-client goroutine owns its socket writes. No shared mutable state without a mutex you can name.
 
+- **Stuck-client detection:** the server sends a WebSocket ping every 10 s and drops a client that
+  doesn't answer within 10 s. Measured on loopback in Phase 4: a client that never reads is dropped after
+  **~25 s** (it was 313–410 s with the write timeout alone). Other clients stayed at 5 Hz throughout.
+- WebSocket control frames (ping/pong) from a client **count towards** its 10 messages/s limit
+  (a burst of 10 at once is allowed). Measured: a flood of pings is closed with 1008.
+- **Known gap:** there is no per-address connection limit, so one machine can take all 50 slots.
+  Behind Render's proxy the remote address is the proxy's, so a fix would have to trust
+  `X-Forwarded-For` from Render only. Documented in the README; not built.
+
 ---
 ## 9. HTTP API
 | Endpoint | Purpose |
@@ -322,6 +365,30 @@ resume.** Only 1008/1009 get logged as "our bug or abuse".
 All JSON bodies capped with `http.MaxBytesReader` (note: Go 1.27.4 fixed a race in
 `MaxBytesReader` header handling, which is another reason to be on ≥ 1.27.5). Server timeouts:
 `ReadHeaderTimeout`, `IdleTimeout` set; graceful shutdown on SIGTERM sends close 1001.
+
+`/healthz` also reports `dropped_telemetry` (latest-wins frames overwritten for slow clients, total
+since start).
+
+**HTTP limits** (Phase 4; values from `cmd/server/main.go`, `internal/api`; measured results from
+`docs/notes/day4-hardening.md`):
+
+| Limit | Value | What a client sees when it hits it |
+|---|---|---|
+| `ReadHeaderTimeout` | 5 s | headers sent one byte at a time: cut off after 5 s |
+| `ReadTimeout` (headers + body) | 10 s | body sent one byte at a time: cut off after 10.5 s |
+| `WriteTimeout` | 10 s | a client that doesn't read its HTTP answer: cut off after 10 s |
+| `IdleTimeout` | 60 s | idle keep-alive connection closed |
+| `MaxHeaderBytes` | 16 KiB | 100 KB of headers → 431 (Go's default would allow 1 MB) |
+| Scenario body | 1 KiB (`MaxBytesReader`) | 413 |
+| Scenario rate | 1 request/s, checked **after** the token (a stranger can't use up the owner's limit) | 429 with `Retry-After: 1` |
+| `SIM_TOKEN` | ≥ 16 characters, compared in constant time via SHA-256; unset → 404 | 401 for missing/wrong token |
+| WebSocket message size | 4096 bytes | 4097 → close 1009 |
+| WebSocket messages | 10/s per client, burst 10, pings included | close 1008 |
+| Connections | `MAX_CLIENTS` (default 50, max 10,000) | 503 |
+| Browser origin | own host + `ALLOWED_ORIGINS` | 403 |
+| Graceful shutdown | close 1001 to every client, then up to 12 s for handlers | close 1001 |
+
+None of the HTTP timeouts apply to an upgraded WebSocket; the ping/pong rule (§8) does.
 
 **Render keep-alive:** the free service sleeps after 15 min without an inbound HTTP request or an
 inbound WebSocket *message*. The app's `ping` text message every 5 s counts while the app is open.

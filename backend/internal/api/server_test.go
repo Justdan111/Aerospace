@@ -82,7 +82,7 @@ func newRig(t *testing.T, maxClients int, nw network, origins ...string) *rig {
 	}
 	go h.Run(ctx)
 	go s.Heartbeats(ctx)
-	go engine.New(fc, s).Run(ctx, r.frames)
+	go engine.New(fc, s, nil).Run(ctx, r.frames)
 	t.Cleanup(func() {
 		s.BeginShutdown()
 		r.http.Close()

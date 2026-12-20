@@ -59,7 +59,7 @@ func inBubble(t *testing.T, f func(t *testing.T, rec *recorder, send func(teleme
 	synctest.Test(t, func(t *testing.T) {
 		rec := &recorder{start: time.Now()}
 		frames := make(chan telemetry.Frame)
-		go New(fc, rec).Run(t.Context(), frames)
+		go New(fc, rec, nil).Run(t.Context(), frames)
 		f(t, rec, func(fr telemetry.Frame) {
 			frames <- fr
 			synctest.Wait()
@@ -224,7 +224,7 @@ func TestRunStopsOnCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
-		go func() { defer close(done); New(fc, &recorder{}).Run(ctx, make(chan telemetry.Frame)) }()
+		go func() { defer close(done); New(fc, &recorder{}, nil).Run(ctx, make(chan telemetry.Frame)) }()
 		cancel()
 		<-done // a deadlock here fails the test
 	})
