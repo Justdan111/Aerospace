@@ -1,0 +1,8 @@
+# Only backend/ is needed to build the server.
+*
+!backend/
+backend/bin/
+**/*.test
+**/*.out
+**/.env
+**/.env.*
